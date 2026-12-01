@@ -1,6 +1,7 @@
 [package]
 name = "open-crawler"
 version = "1.0.1"
+license = "MIT"
 edition = "2021"
 # MSRV: fijado en src-tauri/rust-toolchain.toml.
 rust-version = "1.92"

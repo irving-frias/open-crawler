@@ -585,7 +585,9 @@
                   />
                 {/if}
                 <span class="tree-title">
-                  {#each highlightParts(row.dir.name) as part, i (i)}<span class:tree-mark={part.match}>
+                  {#each highlightParts(row.dir.name) as part, i (i)}<span
+                      class:tree-mark={part.match}
+                    >
                       {part.text}
                     </span>{/each}
                 </span>
@@ -595,7 +597,9 @@
                   title={`${row.dir.key} — ${m['nav.view_in_results']()}`}
                   onclick={() => navigation.goToResults({ search: row.dir.key })}
                 >
-                  {#each highlightParts(row.dir.key) as part, i (i)}<span class:tree-mark={part.match}>
+                  {#each highlightParts(row.dir.key) as part, i (i)}<span
+                      class:tree-mark={part.match}
+                    >
                       {part.text}
                     </span>{/each}
                 </button>
@@ -669,7 +673,9 @@
                     </span>{/each}
                 </span>
                 <span class="tree-url" title={row.page.url}>
-                  {#each highlightParts(row.page.url) as part, i (i)}<span class:tree-mark={part.match}>
+                  {#each highlightParts(row.page.url) as part, i (i)}<span
+                      class:tree-mark={part.match}
+                    >
                       {part.text}
                     </span>{/each}
                 </span>

@@ -1,0 +1,39 @@
+# Config de cargo-deny — el CI corre `cargo deny check` (advisories, bans,
+# licenses, sources) con working-directory en src-tauri.
+#
+# Sin este fichero cargo-deny usa la config por defecto, cuya allowlist de
+# licencias está vacía: rechazaba hasta MIT/Apache-2.0 (658 errores) y el
+# job Rust Check fallaba con exit 5 (run 46694566962, 2026-12-01).
+# Además el propio crate salía como "unlicensed" (falta `license` en
+# Cargo.toml) y chrono salía como "unmaintained" (RUSTSEC-2026-0543).
+
+[advisories]
+# RUSTSEC-2026-0543: chrono está sin mantener; TODAS las versiones afectadas
+# y no existe upgrade seguro. Las alternativas (jiff/time) exigirían migrar
+# el código propio y las dependencias transitivas (cron, rmcp, schemars).
+# Se ignora con conocimiento de causa; revisar si aparece una vía de migración.
+ignore = ["RUSTSEC-2026-0543"]
+
+[licenses]
+# Licencias presentes en el árbol de dependencias (ver `cargo deny list`):
+# se permite exactamente ese conjunto. Si una dependencia nueva trae otra
+# licencia, el check fallará y habrá que valorarla aquí antes de permitirla.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "LGPL-2.1-or-later",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+  "bzip2-1.0.6",
+]
