@@ -448,6 +448,21 @@ export interface SeoOverview {
   link_grade?: string | null;
 }
 
+export interface HealthPoint {
+  snapshot_time: string;
+  score?: number | null;
+}
+
+export interface HealthScore {
+  score?: number | null;
+  band?: string | null;
+  total_pages: number;
+  clean_pages: number;
+  pages_with_errors: number;
+  pages_with_warnings_only: number;
+  history: HealthPoint[];
+}
+
 export interface AnchorAgg {
   anchor: string;
   count: number;

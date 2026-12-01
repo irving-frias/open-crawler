@@ -4,7 +4,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use tracing::info;
 
 use crate::error::AppError;
-use crate::models::{GradeCount, SeoCategoryAvg, SeoIssueCount, SeoOverview};
+use crate::models::{
+    GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview,
+};
 use crate::seo::SeoAuditResult;
 
 use super::{delete_where_id_in, execute_multi_row_insert, sql_box, CrawlRepo};
@@ -478,6 +480,81 @@ impl<'a> CrawlRepo<'a> {
             link_checks,
             link_score,
             link_grade,
+        })
+    }
+
+    /// Site Health Score (E1.3 / M-06): the share of audited pages with no
+    /// error-severity failed check, plus the per-snapshot history. Current
+    /// counts come from the normalized `seo_check_issues` table (failed
+    /// checks only); history is recomputed from `crawl_snapshot_data`'s
+    /// stored `failed_checks_json`, so no new column or migration is needed.
+    pub fn get_health_score(&self, project_id: &str) -> Result<HealthScore, AppError> {
+        let total_pages: u32 = self.conn.query_row(
+            "SELECT COUNT(*) FROM crawled_pages
+             WHERE project_id = ?1 AND seo_score IS NOT NULL",
+            params![project_id],
+            |r| r.get(0),
+        )?;
+        let pages_with_errors: u32 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT page_id) FROM seo_check_issues
+             WHERE project_id = ?1 AND severity = 'error'",
+            params![project_id],
+            |r| r.get(0),
+        )?;
+        let pages_with_issues: u32 = self.conn.query_row(
+            "SELECT COUNT(DISTINCT page_id) FROM seo_check_issues
+             WHERE project_id = ?1",
+            params![project_id],
+            |r| r.get(0),
+        )?;
+        let pages_with_warnings_only = pages_with_issues.saturating_sub(pages_with_errors);
+        let clean_pages = total_pages.saturating_sub(pages_with_issues);
+        let score = crate::seo::score::health_score(clean_pages, total_pages);
+        let band = score.map(|s| crate::seo::score::health_band(s).to_string());
+
+        // History: one point per snapshot, oldest first, at most the 12 most
+        // recent (the default retention). A snapshot page has errors when
+        // its stored failed_checks_json contains any "error" value; json_each
+        // over NULL yields no rows, so issue-free pages (NULL json) never
+        // count as errors.
+        let mut snap_stmt = self.conn.prepare(
+            "SELECT id, snapshot_time FROM (
+                 SELECT id, snapshot_time, rowid AS r FROM crawl_snapshots
+                 WHERE project_id = ?1
+                 ORDER BY snapshot_time DESC, rowid DESC LIMIT 12
+             ) ORDER BY snapshot_time ASC, r ASC",
+        )?;
+        let snapshots: Vec<(String, String)> = snap_stmt
+            .query_map(params![project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(snap_stmt);
+        let mut history = Vec::with_capacity(snapshots.len());
+        for (snapshot_id, snapshot_time) in snapshots {
+            let (total, with_errors): (u32, u32) = self.conn.query_row(
+                "SELECT COUNT(*),
+                        COUNT(*) FILTER (WHERE EXISTS (
+                            SELECT 1 FROM json_each(failed_checks_json)
+                            WHERE value = 'error'))
+                 FROM crawl_snapshot_data
+                 WHERE snapshot_id = ?1 AND seo_score IS NOT NULL",
+                params![snapshot_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let clean = total.saturating_sub(with_errors);
+            history.push(HealthPoint {
+                snapshot_time,
+                score: crate::seo::score::health_score(clean, total),
+            });
+        }
+
+        Ok(HealthScore {
+            score,
+            band,
+            total_pages,
+            clean_pages,
+            pages_with_errors,
+            pages_with_warnings_only,
+            history,
         })
     }
 

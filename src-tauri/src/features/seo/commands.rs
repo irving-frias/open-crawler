@@ -251,6 +251,16 @@ pub async fn get_seo_overview(
     with_repo(&state, move |repo| repo.get_seo_overview(&project_id)).await
 }
 
+/// Site Health Score (E1.3 / M-06): one 0-100 number for the whole site,
+/// with its breakdown and per-snapshot history.
+#[tauri::command]
+pub async fn get_health_score(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+) -> Result<crate::models::HealthScore, AppError> {
+    with_repo(&state, move |repo| repo.get_health_score(&project_id)).await
+}
+
 #[derive(serde::Serialize, Clone)]
 pub struct SeoAuditProgress {
     pub project_id: String,

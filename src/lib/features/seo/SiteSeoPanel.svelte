@@ -2,8 +2,14 @@
   import { listen } from '@tauri-apps/api/event';
   import { RefreshCw, Loader2, Globe, Square, ChevronDown, Copy } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
-  import { getSeoOverview, runSeoAuditAll, getSeoAuditStatus, stopSeoAudit } from '#lib/api/seo.ts';
-  import type { SeoOverview, SeoAuditProgress } from '#lib/api/types.ts';
+  import {
+    getSeoOverview,
+    getHealthScore,
+    runSeoAuditAll,
+    getSeoAuditStatus,
+    stopSeoAudit,
+  } from '#lib/api/seo.ts';
+  import type { SeoOverview, HealthScore, SeoAuditProgress } from '#lib/api/types.ts';
   import { localizeSeoCheck } from '#lib/seo-checks.ts';
   import { seoScoreColor } from '#lib/seo-ui.ts';
   import { cn } from '#lib/utils.js';
@@ -21,6 +27,7 @@
   } = $props();
 
   let overview = $state<SeoOverview | null>(null);
+  let health = $state<HealthScore | null>(null);
   let loading = $state(false);
   let error = $state('');
   let overviewSeq = 0;
@@ -65,9 +72,40 @@
     return seoScoreColor(score);
   }
 
+  /** Health Score band label (E1.3). */
+  const HEALTH_BAND_LABELS: Record<string, () => string> = {
+    excellent: m['health.excellent'],
+    good: m['health.good'],
+    fair: m['health.fair'],
+    poor: m['health.poor'],
+  };
+
+  function healthBandLabel(band: string | null | undefined): string {
+    return (band && HEALTH_BAND_LABELS[band]?.()) ?? '';
+  }
+
+  /** History points with a score, oldest first. */
+  const healthHistory = $derived((health?.history ?? []).filter((p) => p.score != null));
+
+  /** Delta vs. the previous snapshot with a score, null on the first one. */
+  const healthDelta = $derived(
+    healthHistory.length >= 2
+      ? (healthHistory[healthHistory.length - 1].score ?? 0) -
+          (healthHistory[healthHistory.length - 2].score ?? 0)
+      : null
+  );
+
+  const healthDeltaText = $derived.by(() => {
+    if (healthDelta == null) return m['health.first_snapshot']();
+    if (Math.abs(healthDelta) < 0.05) return m['health.vs_previous_same']();
+    if (healthDelta > 0) return m['health.vs_previous_up']({ delta: healthDelta.toFixed(1) });
+    return m['health.vs_previous_down']({ delta: healthDelta.toFixed(1) });
+  });
+
   $effect(() => {
     if (!projectId) {
       overview = null;
+      health = null;
       error = '';
       rerunning = false;
       rerunProgress = null;
@@ -131,10 +169,23 @@
       const data = await getSeoOverview(projectId);
       if (current !== overviewSeq) return;
       overview = data;
+      // Health loads independently: a failure here must not blank the overview.
+      loadHealth(current);
     } catch (e) {
       if (current === overviewSeq) error = String(e);
     } finally {
       if (current === overviewSeq) loading = false;
+    }
+  }
+
+  async function loadHealth(seq?: number) {
+    const current = seq ?? overviewSeq;
+    try {
+      const data = await getHealthScore(projectId);
+      if (current !== overviewSeq) return;
+      health = data;
+    } catch (e) {
+      console.error('[Seo] Failed to load health score:', e);
     }
   }
 
@@ -299,6 +350,44 @@
         {#if overview.audited_pages === 0}
           <p class="seo-site-empty">{m['seo.site.empty']()}</p>
         {:else}
+          {#if health && health.score != null}
+            <div class="seo-health">
+              <div class="seo-health-main">
+                <SeoScoreRing
+                  score={health.score}
+                  label={healthBandLabel(health.band)}
+                  size={110}
+                />
+                <div class="seo-health-info">
+                  <span class="seo-health-title">{m['health.title']()}</span>
+                  <span class="seo-health-subtitle">{m['health.subtitle']()}</span>
+                  <div class="seo-health-counts">
+                    <span>{m['health.clean']({ count: health.clean_pages })}</span>
+                    <span>
+                      {m['health.warnings_only']({ count: health.pages_with_warnings_only })}
+                    </span>
+                    <span>{m['health.with_errors']({ count: health.pages_with_errors })}</span>
+                  </div>
+                  <span class="seo-health-delta">{healthDeltaText}</span>
+                </div>
+              </div>
+              {#if healthHistory.length > 1}
+                <div class="seo-health-history">
+                  <span class="seo-health-history-title">{m['health.history']()}</span>
+                  <div class="seo-health-bars">
+                    {#each healthHistory.slice(-6) as point (point.snapshot_time)}
+                      <div
+                        class="seo-health-bar"
+                        style="height: {Math.round(point.score ?? 0)}%"
+                        title="{point.snapshot_time}: {point.score ?? '—'}"
+                      ></div>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
           <div class="seo-site-grid">
             <div class="seo-site-stat seo-site-stat-ring">
               <span class="seo-site-stat-label">{m['seo.site.average']()}</span>
@@ -580,6 +669,88 @@
     font-size: 0.85rem;
     color: var(--text-muted);
     margin: 0;
+  }
+
+  .seo-health {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px;
+    margin-bottom: 18px;
+    background: var(--bg-deep);
+    border-radius: 12px;
+    box-shadow: var(--neu-pressed-sm);
+  }
+
+  .seo-health-main {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .seo-health-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .seo-health-title {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .seo-health-subtitle {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    line-height: 1.4;
+  }
+
+  .seo-health-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin-top: 6px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .seo-health-delta {
+    margin-top: 4px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .seo-health-history {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .seo-health-history-title {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .seo-health-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    height: 36px;
+  }
+
+  .seo-health-bar {
+    width: 18px;
+    min-height: 2px;
+    background: var(--accent);
+    border-radius: 3px 3px 0 0;
+    opacity: 0.85;
   }
 
   .seo-site-grid {

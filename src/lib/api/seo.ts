@@ -1,5 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { FixSuggestion, SeoAuditResult, SeoOverview, SeoAuditProgress } from './types';
+import type {
+  FixSuggestion,
+  HealthScore,
+  SeoAuditResult,
+  SeoOverview,
+  SeoAuditProgress,
+} from './types';
 
 export function getSeoAudit(projectId: string, url: string): Promise<SeoAuditResult> {
   return invoke<SeoAuditResult>('get_seo_audit', { projectId, url });
@@ -11,6 +17,10 @@ export function runSeoAudit(pageId: string): Promise<SeoAuditResult> {
 
 export function getSeoOverview(projectId: string): Promise<SeoOverview> {
   return invoke<SeoOverview>('get_seo_overview', { projectId });
+}
+
+export function getHealthScore(projectId: string): Promise<HealthScore> {
+  return invoke<HealthScore>('get_health_score', { projectId });
 }
 
 export function runSeoAuditAll(projectId: string): Promise<SeoAuditProgress> {

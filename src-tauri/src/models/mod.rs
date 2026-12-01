@@ -20,4 +20,4 @@ pub use crawl_result::{
 pub use link_analysis::{AnchorAgg, AnchorQuality, DomainAgg, LinkAnalysis};
 pub use project::{CreateProjectRequest, Project, RenameProjectRequest};
 pub use schedule::{CreateScheduledJobRequest, ScheduledJob, UpdateScheduledJobRequest};
-pub use seo::{GradeCount, SeoCategoryAvg, SeoIssueCount, SeoOverview};
+pub use seo::{GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview};

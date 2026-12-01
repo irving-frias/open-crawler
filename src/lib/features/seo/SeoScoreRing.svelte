@@ -4,12 +4,15 @@
   let {
     score,
     grade,
+    label,
     size = 120,
   }: {
     /** Overall SEO score, 0–100. */
     score: number;
     /** Optional grade letter; computed from the score when omitted. */
     grade?: string | null;
+    /** Optional center label (e.g. a health band word); replaces the grade letter when given. */
+    label?: string | null;
     /** Diameter in px. */
     size?: number;
   } = $props();
@@ -52,7 +55,11 @@
   </svg>
   <div class="seo-score-ring-center">
     <span class="seo-score-ring-value-text" style="color: {color}">{clamped}</span>
-    <span class="seo-score-ring-grade">{gradeLetter}</span>
+    {#if label}
+      <span class="seo-score-ring-label">{label}</span>
+    {:else}
+      <span class="seo-score-ring-grade">{gradeLetter}</span>
+    {/if}
   </div>
 </div>
 
@@ -95,5 +102,14 @@
     font-weight: 700;
     color: var(--muted-foreground);
     line-height: 1.2;
+  }
+
+  .seo-score-ring-label {
+    font-size: calc(var(--ring-size) * 0.11);
+    font-weight: 700;
+    color: var(--muted-foreground);
+    line-height: 1.2;
+    text-align: center;
+    max-width: 90%;
   }
 </style>

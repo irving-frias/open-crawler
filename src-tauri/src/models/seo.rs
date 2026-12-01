@@ -60,3 +60,33 @@ pub struct SeoIssueCount {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<crate::crawler::parser::SemanticIssue>,
 }
+
+/// Site Health Score (E1.3 / M-06): one 0-100 number for the whole site, with
+/// its published formula (100 × audited pages with no error-severity failed
+/// check / audited pages) and the per-snapshot history behind it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthScore {
+    /// 0-100, one decimal; None when nothing has been audited yet.
+    pub score: Option<f64>,
+    /// Band key suffix (`excellent` | `good` | `fair` | `poor`); None with
+    /// no score.
+    pub band: Option<String>,
+    /// Audited pages (seo_score present).
+    pub total_pages: u32,
+    /// Audited pages with no error-severity failed check.
+    pub clean_pages: u32,
+    /// Audited pages with at least one error-severity failed check.
+    pub pages_with_errors: u32,
+    /// Audited pages with failed checks but no error (warnings/info only).
+    pub pages_with_warnings_only: u32,
+    /// One point per snapshot, oldest first (at most 12, the retention
+    /// default). Points with no audited pages carry `score: None`.
+    pub history: Vec<HealthPoint>,
+}
+
+/// One Health Score value in time, from a crawl snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthPoint {
+    pub snapshot_time: String,
+    pub score: Option<f64>,
+}

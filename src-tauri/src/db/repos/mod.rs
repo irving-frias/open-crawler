@@ -2228,4 +2228,71 @@ mod tests {
         assert_eq!(pages[1].depth, 2);
         assert_eq!(pages[1].seo_score, Some(30.0));
     }
+
+    #[test]
+    fn test_get_health_score_counts_and_history() {
+        let repo = test_repo();
+        // Four audited pages: one clean, one warnings-only, two with errors.
+        // A fifth page without an audit must not count at all.
+        let mut a = page("pg1", "https://x.com/a", Some("A"), 200, true);
+        a.seo_score = Some(95.0);
+        let mut b = page("pg2", "https://x.com/b", Some("B"), 200, true);
+        b.seo_score = Some(80.0);
+        let mut c = page("pg3", "https://x.com/c", Some("C"), 200, true);
+        c.seo_score = Some(40.0);
+        let mut d = page("pg4", "https://x.com/d", Some("D"), 200, true);
+        d.seo_score = Some(55.0);
+        let e = page("pg5", "https://x.com/e", Some("E"), 200, true);
+        repo.save_results_batch(&[a, b, c, d, e]).unwrap();
+        repo.conn
+            .execute_batch(
+                "INSERT INTO seo_check_issues (page_id, project_id, category, severity, check_id, message, guidance)
+                 VALUES ('pg2', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg3', 'p1', 'meta', 'error', 'missing_title', 'm', 'g'),
+                        ('pg4', 'p1', 'meta', 'error', 'missing_h1', 'm', 'g'),
+                        ('pg4', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g');",
+            )
+            .unwrap();
+
+        let health = repo.get_health_score("p1").unwrap();
+        assert_eq!(health.total_pages, 4);
+        assert_eq!(health.clean_pages, 1);
+        assert_eq!(health.pages_with_errors, 2);
+        assert_eq!(health.pages_with_warnings_only, 1);
+        assert_eq!(health.score, Some(25.0));
+        assert_eq!(health.band.as_deref(), Some("poor"));
+        assert!(health.history.is_empty());
+
+        // Two snapshots: the older one half-clean, the newer one fully clean.
+        repo.conn
+            .execute_batch(
+                "INSERT INTO crawl_snapshots (id, project_id, config_id, snapshot_time)
+                 VALUES ('s1', 'p1', 'cfg', '2026-01-01T00:00:00Z'),
+                        ('s2', 'p1', 'cfg', '2026-02-01T00:00:00Z');
+                 INSERT INTO crawl_snapshot_data (snapshot_id, page_id, url, seo_score, failed_checks_json)
+                 VALUES ('s1', 'pg1', 'https://x.com/a', 95.0, NULL),
+                        ('s1', 'pg3', 'https://x.com/c', 40.0, '{\"missing_title\": \"error\"}'),
+                        ('s2', 'pg1', 'https://x.com/a', 95.0, NULL),
+                        ('s2', 'pg2', 'https://x.com/b', 80.0, '{\"img_no_alt\": \"warning\"}');",
+            )
+            .unwrap();
+
+        let health = repo.get_health_score("p1").unwrap();
+        assert_eq!(health.history.len(), 2);
+        assert_eq!(health.history[0].snapshot_time, "2026-01-01T00:00:00Z");
+        assert_eq!(health.history[0].score, Some(50.0));
+        assert_eq!(health.history[1].snapshot_time, "2026-02-01T00:00:00Z");
+        assert_eq!(health.history[1].score, Some(100.0));
+    }
+
+    #[test]
+    fn test_get_health_score_empty_project_has_no_score() {
+        let repo = test_repo();
+        let health = repo.get_health_score("p1").unwrap();
+        assert_eq!(health.score, None);
+        assert_eq!(health.band, None);
+        assert_eq!(health.total_pages, 0);
+        assert_eq!(health.clean_pages, 0);
+        assert!(health.history.is_empty());
+    }
 }

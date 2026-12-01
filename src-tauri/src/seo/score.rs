@@ -52,6 +52,29 @@ pub fn grade_for(score: f64) -> String {
     .to_string()
 }
 
+/// Site Health Score (E1.3 / M-06): the share of audited pages with no
+/// error-severity failed check, as a 0-100 number. `None` when nothing has
+/// been audited yet — no data is not a zero. The formula is published in the
+/// UI so a client can reproduce it: 100 × clean pages / audited pages.
+pub fn health_score(clean_pages: u32, total_pages: u32) -> Option<f64> {
+    if total_pages == 0 {
+        return None;
+    }
+    let score = clean_pages as f64 / total_pages as f64 * 100.0;
+    Some((score * 10.0).round() / 10.0)
+}
+
+/// Health band for a score, using the Ahrefs bands. Returns an i18n key
+/// suffix (`health.excellent` etc.) rather than display text.
+pub fn health_band(score: f64) -> &'static str {
+    match score {
+        s if s >= 91.0 => "excellent",
+        s if s >= 71.0 => "good",
+        s if s >= 31.0 => "fair",
+        _ => "poor",
+    }
+}
+
 /// Computes per-category scores, the overall 0-100 score and a letter grade.
 /// Categories without any applicable checks are emitted with `score: None`
 /// (skipped) so the UI can show "N/A"; they do not contribute to the weighted
@@ -150,6 +173,28 @@ mod tests {
         assert_eq!(grade_for(70.0), "C");
         assert_eq!(grade_for(60.0), "D");
         assert_eq!(grade_for(59.9), "F");
+    }
+
+    #[test]
+    fn test_health_score_formula_and_rounding() {
+        assert_eq!(health_score(0, 0), None);
+        assert_eq!(health_score(10, 10), Some(100.0));
+        assert_eq!(health_score(0, 10), Some(0.0));
+        assert_eq!(health_score(1, 3), Some(33.3));
+        assert_eq!(health_score(2, 3), Some(66.7));
+        assert_eq!(health_score(9, 10), Some(90.0));
+    }
+
+    #[test]
+    fn test_health_band_boundaries() {
+        assert_eq!(health_band(100.0), "excellent");
+        assert_eq!(health_band(91.0), "excellent");
+        assert_eq!(health_band(90.9), "good");
+        assert_eq!(health_band(71.0), "good");
+        assert_eq!(health_band(70.9), "fair");
+        assert_eq!(health_band(31.0), "fair");
+        assert_eq!(health_band(30.9), "poor");
+        assert_eq!(health_band(0.0), "poor");
     }
 
     fn ck(category: &str, severity: &str, passed: bool, weight: f64) -> CheckResult {

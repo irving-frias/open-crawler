@@ -236,6 +236,7 @@ pub fn run() {
             crate::commands::get_seo_audit,
             crate::commands::run_seo_audit,
             crate::commands::get_seo_overview,
+            crate::commands::get_health_score,
             crate::commands::run_seo_audit_all,
             crate::commands::get_seo_audit_status,
             crate::commands::stop_seo_audit,
