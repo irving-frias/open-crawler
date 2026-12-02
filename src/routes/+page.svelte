@@ -5,6 +5,7 @@
   import { navigation } from '#lib/navigation.svelte.ts';
   import * as api from '#lib/api/index.ts';
   import AppFrame from '#lib/components/layout/AppFrame.svelte';
+  import Sidebar from '#lib/features/navigation/Sidebar.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import AppHeader from '#lib/features/project/AppHeader.svelte';
   import ProjectLauncher from '#lib/features/project/ProjectLauncher.svelte';
@@ -19,6 +20,7 @@
   import ExportProgressBar from '#lib/features/export/ExportProgressBar.svelte';
   import TransferDialog from '#lib/features/transfer/TransferDialog.svelte';
   import Splash from '#lib/features/splash/Splash.svelte';
+  import { loadSidebarCollapsed, saveSidebarCollapsed } from '#lib/ui-prefs.ts';
   import { Input } from '#lib/components/ui/input/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
 
@@ -49,6 +51,19 @@
   // Command palette + shortcuts help (T18 §2).
   let paletteOpen = $state(false);
   let helpOpen = $state(false);
+
+  // Sidebar rail state (UI-013), persisted across reloads.
+  let sidebarCollapsed = $state(loadSidebarCollapsed());
+  $effect(() => saveSidebarCollapsed(sidebarCollapsed));
+
+  function handleNewCrawl() {
+    navigation.goToTab('results');
+    requestAnimationFrame(() => {
+      document
+        .getElementById('crawl-controls')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
 
   $effect(() => {
     // Install once, after init, with cleanup on unmount.
@@ -178,6 +193,17 @@
       />
     {/snippet}
 
+    {#snippet sidebar()}
+      <Sidebar
+        activeTab={app.activeTab}
+        resultsTotal={app.results.total}
+        bind:collapsed={sidebarCollapsed}
+        onSelect={(tab) => navigation.goToTab(tab)}
+        onNewCrawl={handleNewCrawl}
+        onOpenSettings={() => (app.settingsModalOpen = true)}
+      />
+    {/snippet}
+
     {#snippet overlays()}
       {#if !splashGone}
         <Splash visible={splashVisible} />
@@ -266,33 +292,35 @@
         onResume={() => app.startCrawl(true)}
       />
 
-      <CrawlControls
-        status={app.status}
-        resumableInfo={app.resumableInfo}
-        hasResults={app.results.items.length > 0}
-        exporting={app.exportProgress.running}
-        bind:seedUrl={app.seedUrl}
-        bind:listMode={app.listMode}
-        bind:urlList={app.urlList}
-        bind:maxDepth={app.maxDepth}
-        bind:maxCrawlTime={app.maxCrawlTime}
-        bind:proxyUrl={app.proxyUrl}
-        bind:proxyUser={app.proxyUser}
-        bind:proxyPass={app.proxyPass}
-        bind:cookies={app.cookies}
-        bind:siteUser={app.siteUser}
-        bind:sitePass={app.sitePass}
-        bind:respectRobots={app.respectRobots}
-        bind:checkSitemap={app.checkSitemap}
-        bind:checkSemantics={app.checkSemantics}
-        bind:renderJs={app.renderJs}
-        bind:renderWaitMs={app.renderWaitMs}
-        onStart={app.handleStartCrawl}
-        onStop={app.stopCrawl}
-        onRefresh={() => app.loadResults(app.currentPage)}
-        onExport={app.exportFull}
-        onTransfer={() => (app.transferDialogOpen = true)}
-      />
+      <section id="crawl-controls" class="crawl-anchor">
+        <CrawlControls
+          status={app.status}
+          resumableInfo={app.resumableInfo}
+          hasResults={app.results.items.length > 0}
+          exporting={app.exportProgress.running}
+          bind:seedUrl={app.seedUrl}
+          bind:listMode={app.listMode}
+          bind:urlList={app.urlList}
+          bind:maxDepth={app.maxDepth}
+          bind:maxCrawlTime={app.maxCrawlTime}
+          bind:proxyUrl={app.proxyUrl}
+          bind:proxyUser={app.proxyUser}
+          bind:proxyPass={app.proxyPass}
+          bind:cookies={app.cookies}
+          bind:siteUser={app.siteUser}
+          bind:sitePass={app.sitePass}
+          bind:respectRobots={app.respectRobots}
+          bind:checkSitemap={app.checkSitemap}
+          bind:checkSemantics={app.checkSemantics}
+          bind:renderJs={app.renderJs}
+          bind:renderWaitMs={app.renderWaitMs}
+          onStart={app.handleStartCrawl}
+          onStop={app.stopCrawl}
+          onRefresh={() => app.loadResults(app.currentPage)}
+          onExport={app.exportFull}
+          onTransfer={() => (app.transferDialogOpen = true)}
+        />
+      </section>
 
       {#if app.status === 'running'}
         <CrawlProgress
@@ -307,7 +335,7 @@
         <div class="sitemap-info">{app.sitemapInfo}</div>
       {/if}
 
-      {#if resultsActive}
+      {#if resultsActive || app.activeTab !== 'results'}
         <ResultsView
           bind:activeTab={app.activeTab}
           results={app.results}
@@ -353,6 +381,10 @@
 />
 
 <style>
+  .crawl-anchor {
+    scroll-margin-top: var(--space-md);
+  }
+
   .no-project {
     flex: 1;
     display: flex;

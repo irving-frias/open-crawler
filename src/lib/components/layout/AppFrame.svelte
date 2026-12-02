@@ -83,6 +83,14 @@
     overscroll-behavior: contain;
   }
 
+  /* Interim: below 1024px the sidebar becomes a rail (UI-045 turns it into a
+     drawer). Navigation must never disappear on small screens. */
+  @media (max-width: 1023px) {
+    .app-sidebar {
+      width: var(--sidebar-width-rail);
+    }
+  }
+
   @media (max-width: 767px) {
     .app-content {
       padding: var(--space-md);

@@ -5,13 +5,12 @@
   import { Label } from '#lib/components/ui/label/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-  import * as Tabs from '#lib/components/ui/tabs/index.js';
   import * as Select from '#lib/components/ui/select/index.js';
   import FilterBar, { type FilterState } from '#lib/features/results/FilterBar.svelte';
   import ResultsTable from '#lib/features/results/ResultsTable.svelte';
   import Pagination from '#lib/features/results/Pagination.svelte';
   import { translateIssueName } from '#lib/i18n-issues.ts';
-  import { TAB_DEFS, loadTabComponent, type LazyTabId } from '#lib/tabs.ts';
+  import { loadTabComponent, type LazyTabId } from '#lib/tabs.ts';
   import type { ResultsState, TabValue } from '#lib/app.svelte.ts';
   import type { FilterOptions } from '#lib/api/types.ts';
   import Breadcrumbs from '#lib/features/navigation/Breadcrumbs.svelte';
@@ -90,33 +89,6 @@
 
   const components = $state<Partial<Record<LazyTabId, any>>>({});
 
-  function tabLabel(id: TabValue, count: string): string {
-    switch (id) {
-      case 'results':
-        return m['tabs.results']({ count });
-      case 'overview':
-        return m['tabs.overview']();
-      case 'dashboard':
-        return m['tabs.issues_dashboard']();
-      case 'site_tree':
-        return m['tabs.site_tree']();
-      case 'comparator':
-        return m['tabs.comparator']();
-      case 'duplicates':
-        return m['tabs.duplicates']();
-      case 'keywords':
-        return m['tabs.keywords']();
-      case 'schedule':
-        return m['tabs.schedule']();
-      case 'seo':
-        return m['tabs.seo']();
-      case 'links':
-        return m['tabs.links']();
-      case 'extraction':
-        return m['tabs.extraction']();
-    }
-  }
-
   $effect(() => {
     const id = activeTab;
     if (id !== 'results' && !components[id]) {
@@ -127,16 +99,6 @@
 
 <section class="results-section">
   <Breadcrumbs {projectName} />
-
-  <Tabs.Root bind:value={activeTab} class="mb-4">
-    <Tabs.List>
-      {#each TAB_DEFS as tab (tab.id)}
-        <Tabs.Trigger value={tab.id}>
-          {tabLabel(tab.id, results.total.toLocaleString())}
-        </Tabs.Trigger>
-      {/each}
-    </Tabs.List>
-  </Tabs.Root>
 
   {#if activeTab === 'results'}
     <div class="results-toolbar">
