@@ -27,6 +27,9 @@ updates:
       - dependency-name: '*'
         update-types:
           - version-update:semver-major
+      # typos-dict >= 0.14.1 exige rustc 1.95 y el canal está fijado en 1.92
+      # (src-tauri/rust-toolchain.toml). Quitar esta entrada al subir el canal.
+      - dependency-name: 'typos-dict'
 
   # El proyecto usa Bun (bun.lock); el ecosistema npm no puede actualizarlo.
   - package-ecosystem: bun
