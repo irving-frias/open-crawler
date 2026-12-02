@@ -149,24 +149,26 @@ mod tests {
         }
     }
 
+    type ScriptedFetch = dyn Fn(
+            CruxTarget,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Option<CruxRecord>, AppError>> + Send>,
+        > + Send
+        + Sync;
+
     fn scripted_fetch(
         calls: Arc<AtomicUsize>,
         url_data: Option<CruxRecord>,
         origin_data: Option<CruxRecord>,
-    ) -> impl Fn(
-        CruxTarget,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Option<CruxRecord>, AppError>> + Send>,
-    > + Send
-           + Sync {
-        move |target: CruxTarget| {
+    ) -> Box<ScriptedFetch> {
+        Box::new(move |target: CruxTarget| {
             calls.fetch_add(1, Ordering::SeqCst);
             let data = match target {
                 CruxTarget::Url(_) => url_data.clone(),
                 CruxTarget::Origin(_) => origin_data.clone(),
             };
             Box::pin(async move { Ok(data) })
-        }
+        })
     }
 
     #[tokio::test]

@@ -301,6 +301,7 @@
           bind:seedUrl={app.seedUrl}
           bind:listMode={app.listMode}
           bind:urlList={app.urlList}
+          bind:sitemapUrl={app.sitemapUrl}
           bind:maxDepth={app.maxDepth}
           bind:maxCrawlTime={app.maxCrawlTime}
           bind:proxyUrl={app.proxyUrl}

@@ -32,6 +32,12 @@ pub struct CrawlConfig {
     /// discovery either). Empty means classic spider mode from `seed_urls`.
     #[serde(default)]
     pub url_list: Vec<String>,
+    /// Origin of `url_list` when it came from a sitemap (T54): the sitemap
+    /// URL the user loaded the list from. Recorded only — the engine still
+    /// audits `url_list` as-is, so a list edited by hand keeps working
+    /// even if it no longer matches the sitemap.
+    #[serde(default)]
+    pub sitemap_url: Option<String>,
     #[serde(default = "default_max_depth")]
     pub max_depth: u32,
     #[serde(default = "default_true")]
@@ -130,6 +136,7 @@ impl Default for CrawlConfig {
             project_id: None,
             seed_urls: Vec::new(),
             url_list: Vec::new(),
+            sitemap_url: None,
             max_depth: default_max_depth(),
             respect_robots: default_true(),
             concurrency: default_concurrency(),

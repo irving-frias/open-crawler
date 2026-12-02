@@ -295,6 +295,8 @@ export interface CrawlConfig {
   seed_urls: string[];
   /** Explicit URL list (list mode): audit exactly these URLs. */
   url_list?: string[];
+  /** Origin of `url_list` when it came from a sitemap (T54). Recorded only. */
+  sitemap_url?: string | null;
   max_depth?: number;
   respect_robots?: boolean;
   concurrency?: number;
@@ -321,6 +323,15 @@ export interface ResumableCrawlInfo {
   errors: number;
   elapsed_secs: number;
   queue_remaining: number;
+}
+
+/** Result of resolving a sitemap URL into its URL list (T54). */
+export interface SitemapResolveResult {
+  urls: string[];
+  /** Sitemap documents actually fetched (root + children). */
+  sitemaps: number;
+  /** True when the sitemap held more than 50,000 URLs. */
+  truncated: boolean;
 }
 
 export interface JsAvailability {

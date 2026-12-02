@@ -198,6 +198,7 @@ pub fn run() {
             crate::commands::check_resumable_crawl,
             crate::commands::get_last_crawl_config,
             crate::commands::check_js_rendering_available,
+            crate::commands::resolve_sitemap_urls,
             // results
             crate::commands::get_results,
             crate::commands::get_filter_options,

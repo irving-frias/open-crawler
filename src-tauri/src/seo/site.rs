@@ -71,6 +71,107 @@ async fn fetch_resource(client: &reqwest::Client, url: &str) -> Option<SiteResou
     Some(SiteResource { status, body })
 }
 
+/// What a sitemap document contains: page URLs (`urlset`) or child
+/// sitemaps (`sitemapindex`). `Other` is well-formed XML whose root is
+/// neither — e.g. an HTML error page served with status 200.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SitemapDoc {
+    Urlset(Vec<String>),
+    Index(Vec<String>),
+    Other,
+}
+
+/// Parses a sitemap document, collecting the text of every `<loc>`
+/// element. `Err` on malformed XML (unclosed tags, junk after the root);
+/// `Other` when the root element is not a sitemap. `<loc>` text is
+/// unescaped (`&amp;` → `&`) and trimmed; empty `<loc>` elements are
+/// skipped.
+pub fn parse_sitemap(body: &str) -> Result<SitemapDoc, String> {
+    let mut reader = quick_xml::Reader::from_str(body);
+    reader.config_mut().check_end_names = true;
+    let mut buf = Vec::new();
+    let mut root: Option<Vec<u8>> = None;
+    let mut depth = 0usize;
+    let mut locs: Vec<String> = Vec::new();
+    let mut in_loc = false;
+    let mut current = String::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(quick_xml::events::Event::Start(e)) => {
+                if root.is_none() {
+                    root = Some(e.name().as_ref().to_vec());
+                }
+                depth += 1;
+                if e.name().as_ref() == b"loc" {
+                    in_loc = true;
+                    current.clear();
+                }
+            }
+            Ok(quick_xml::events::Event::Text(e)) => {
+                if in_loc {
+                    if let Ok(decoded) = e.decode() {
+                        if let Ok(t) = quick_xml::escape::unescape(&decoded) {
+                            current.push_str(&t);
+                        }
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::CData(e)) => {
+                if in_loc {
+                    if let Ok(t) = std::str::from_utf8(e.as_ref()) {
+                        current.push_str(t);
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::End(e)) => {
+                depth = depth.saturating_sub(1);
+                if e.name().as_ref() == b"loc" && in_loc {
+                    in_loc = false;
+                    let loc = current.trim().to_string();
+                    if !loc.is_empty() {
+                        locs.push(loc);
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::GeneralRef(e)) => {
+                // Entity references (`&amp;`, `&#38;`, ...) arrive as their
+                // own event: resolve them into the running `<loc>` text,
+                // keeping unknown ones verbatim so the URL is not mangled.
+                if in_loc {
+                    if let Ok(name) = e.decode() {
+                        match quick_xml::escape::resolve_predefined_entity(&name) {
+                            Some(resolved) => current.push_str(resolved),
+                            None => {
+                                current.push('&');
+                                current.push_str(&name);
+                                current.push(';');
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(quick_xml::events::Event::Empty(e)) => {
+                if root.is_none() {
+                    root = Some(e.name().as_ref().to_vec());
+                }
+                // Self-closing elements (e.g. `<loc/>`) carry no text.
+            }
+            Ok(quick_xml::events::Event::Eof) => {
+                if depth != 0 {
+                    return Err("XML incompleto: hay elementos sin cerrar".to_string());
+                }
+                return Ok(match root.as_deref() {
+                    Some(b"urlset") => SitemapDoc::Urlset(locs),
+                    Some(b"sitemapindex") => SitemapDoc::Index(locs),
+                    _ => SitemapDoc::Other,
+                });
+            }
+            Ok(_) => {}
+            Err(e) => return Err(format!("XML no válido: {e}")),
+        }
+    }
+}
+
 /// A sitemap is considered valid when it parses as well-formed XML (every
 /// element closed, to EOF, without errors) and its root element is a sitemap
 /// index or a urlset.
@@ -279,6 +380,37 @@ mod tests {
             Some("http://localhost:8080")
         );
         assert_eq!(origin_of("not a url"), None);
+    }
+
+    #[test]
+    fn test_parse_sitemap_urlset_and_index() {
+        assert_eq!(
+            parse_sitemap(
+                r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/</loc><lastmod>2026-01-01</lastmod></url><url><loc>https://example.com/a?x=1&amp;y=2</loc></url><url><loc>  </loc></url></urlset>"#
+            )
+            .unwrap(),
+            SitemapDoc::Urlset(vec![
+                "https://example.com/".to_string(),
+                "https://example.com/a?x=1&y=2".to_string(),
+            ])
+        );
+        assert_eq!(
+            parse_sitemap(
+                r#"<sitemapindex><sitemap><loc>https://example.com/s1.xml</loc></sitemap><sitemap><loc>https://example.com/s2.xml</loc></sitemap></sitemapindex>"#
+            )
+            .unwrap(),
+            SitemapDoc::Index(vec![
+                "https://example.com/s1.xml".to_string(),
+                "https://example.com/s2.xml".to_string(),
+            ])
+        );
+        assert_eq!(
+            parse_sitemap("<html><body>oops</body></html>").unwrap(),
+            SitemapDoc::Other
+        );
+        assert!(parse_sitemap("<urlset><url><loc>").is_err());
+        assert!(parse_sitemap("").is_ok());
+        assert_eq!(parse_sitemap("").unwrap(), SitemapDoc::Other);
     }
 
     #[test]

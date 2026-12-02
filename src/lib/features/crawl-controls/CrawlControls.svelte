@@ -17,7 +17,7 @@
   import { Checkbox } from '#lib/components/ui/checkbox/index.js';
   import * as Popover from '#lib/components/ui/popover/index.js';
   import type { CrawlStatus, ResumableInfo } from '#lib/app.svelte.ts';
-  import { checkJsRenderingAvailable } from '#lib/api/crawl.ts';
+  import { checkJsRenderingAvailable, resolveSitemapUrls } from '#lib/api/crawl.ts';
   import { parseUrlList } from '#lib/app.svelte.ts';
 
   let {
@@ -28,6 +28,7 @@
     seedUrl = $bindable(),
     listMode = $bindable(),
     urlList = $bindable(),
+    sitemapUrl = $bindable(),
     maxDepth = $bindable(),
     maxCrawlTime = $bindable(),
     proxyUrl = $bindable(),
@@ -54,6 +55,7 @@
     seedUrl: string;
     listMode: boolean;
     urlList: string;
+    sitemapUrl: string;
     maxDepth: number;
     maxCrawlTime: number;
     proxyUrl: string;
@@ -75,6 +77,36 @@
   } = $props();
 
   let seedError = $state(false);
+
+  // List source: type the URLs by hand, or load them from a sitemap (T54).
+  let listSource = $state<'manual' | 'sitemap'>('manual');
+  let sitemapLoading = $state(false);
+  let sitemapLoaded = $state<{ count: number; sitemaps: number; truncated: boolean } | null>(null);
+
+  async function handleLoadFromSitemap() {
+    const target = sitemapUrl.trim();
+    if (!target) return;
+    sitemapLoading = true;
+    try {
+      const result = await resolveSitemapUrls(target);
+      urlList = result.urls.join('\n');
+      sitemapLoaded = {
+        count: result.urls.length,
+        sitemaps: result.sitemaps,
+        truncated: result.truncated,
+      };
+      toast.success(
+        m['config.list_sitemap_loaded']({
+          count: String(result.urls.length),
+          sitemaps: String(result.sitemaps),
+        })
+      );
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      sitemapLoading = false;
+    }
+  }
 
   const validListUrls = $derived(parseUrlList(urlList));
   const canStart = $derived(listMode ? validListUrls.length > 0 : seedUrl.trim().length > 0);
@@ -163,29 +195,82 @@
 
   {#if listMode}
     <div class="form-group">
-      <Label for="urlList">{m['config.list_urls']()}</Label>
-      <textarea
-        id="urlList"
-        class="cookies-input"
-        rows="6"
-        bind:value={urlList}
-        placeholder={m['config.list_urls_placeholder']()}
-        autocomplete="off"
-        spellcheck="false"
-        disabled={status === 'running'}></textarea>
-      <p class="field-hint">
-        {m['config.list_urls_count']({ count: String(validListUrls.length) })}
-      </p>
-      <Button
-        variant="outline"
-        class="gap-1.5"
-        onclick={handleImportList}
-        disabled={status === 'running'}
-      >
-        <Upload class="size-4" />
-        {m['config.list_import']()}
-      </Button>
+      <div class="segmented" role="group" aria-label={m['config.list_source']()}>
+        <Button
+          variant={listSource === 'manual' ? 'default' : 'outline'}
+          onclick={() => (listSource = 'manual')}
+          disabled={status === 'running'}
+        >
+          {m['config.list_source_manual']()}
+        </Button>
+        <Button
+          variant={listSource === 'sitemap' ? 'default' : 'outline'}
+          onclick={() => (listSource = 'sitemap')}
+          disabled={status === 'running'}
+        >
+          {m['config.list_source_sitemap']()}
+        </Button>
+      </div>
     </div>
+    {#if listSource === 'manual'}
+      <div class="form-group">
+        <Label for="urlList">{m['config.list_urls']()}</Label>
+        <textarea
+          id="urlList"
+          class="cookies-input"
+          rows="6"
+          bind:value={urlList}
+          placeholder={m['config.list_urls_placeholder']()}
+          autocomplete="off"
+          spellcheck="false"
+          disabled={status === 'running'}></textarea>
+        <p class="field-hint">
+          {m['config.list_urls_count']({ count: String(validListUrls.length) })}
+        </p>
+        <Button
+          variant="outline"
+          class="gap-1.5"
+          onclick={handleImportList}
+          disabled={status === 'running'}
+        >
+          <Upload class="size-4" />
+          {m['config.list_import']()}
+        </Button>
+      </div>
+    {:else}
+      <div class="form-group">
+        <Label for="sitemapUrl">{m['config.list_sitemap_url']()}</Label>
+        <Input
+          id="sitemapUrl"
+          type="url"
+          bind:value={sitemapUrl}
+          placeholder={m['config.list_sitemap_placeholder']()}
+          disabled={status === 'running'}
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <p class="field-hint">{m['config.list_sitemap_hint']()}</p>
+        <Button
+          variant="outline"
+          class="gap-1.5"
+          onclick={handleLoadFromSitemap}
+          disabled={status === 'running' || sitemapLoading || !sitemapUrl.trim()}
+        >
+          {sitemapLoading ? m['config.list_sitemap_loading']() : m['config.list_sitemap_load']()}
+        </Button>
+        {#if sitemapLoaded}
+          <p class="field-hint">
+            {m['config.list_sitemap_loaded']({
+              count: String(sitemapLoaded.count),
+              sitemaps: String(sitemapLoaded.sitemaps),
+            })}
+            {#if sitemapLoaded.truncated}
+              {m['config.list_sitemap_truncated']()}
+            {/if}
+          </p>
+        {/if}
+      </div>
+    {/if}
   {:else}
     <div class="form-group">
       <Label for="seed">{m['config.seed_url']()}</Label>
@@ -450,6 +535,11 @@
     font-size: 1.15rem;
     margin-bottom: 16px;
     color: var(--text);
+  }
+
+  .segmented {
+    display: flex;
+    gap: 8px;
   }
 
   .form-group {

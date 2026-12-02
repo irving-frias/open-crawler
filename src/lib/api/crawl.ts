@@ -1,5 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { CrawlConfig, CrawlProgress, JsAvailability, ResumableCrawlInfo } from './types';
+import type {
+  CrawlConfig,
+  CrawlProgress,
+  JsAvailability,
+  ResumableCrawlInfo,
+  SitemapResolveResult,
+} from './types';
 
 export function startCrawl(
   projectId: string,
@@ -31,6 +37,10 @@ export function getLastCrawlConfig(projectId: string): Promise<CrawlConfig | nul
 
 export function checkJsRenderingAvailable(): Promise<JsAvailability> {
   return invoke<JsAvailability>('check_js_rendering_available');
+}
+
+export function resolveSitemapUrls(sitemapUrl: string): Promise<SitemapResolveResult> {
+  return invoke<SitemapResolveResult>('resolve_sitemap_urls', { sitemapUrl });
 }
 
 export function isMobile(): Promise<boolean> {

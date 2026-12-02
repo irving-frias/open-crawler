@@ -38,6 +38,12 @@ pub enum AppError {
     #[error("CrUX API error: {0}")]
     Crux(String),
 
+    /// Sitemap-resolution errors are already written in Spanish for the
+    /// user (they surface in a toast), so the message passes through
+    /// verbatim, without an English prefix.
+    #[error("{0}")]
+    Sitemap(String),
+
     #[error("Archive error: {0}")]
     Archive(#[from] zip::result::ZipError),
 }

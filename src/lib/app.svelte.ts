@@ -86,6 +86,7 @@ export interface CrawlFormConfig {
   seedUrl: string;
   listMode: boolean;
   urlList: string;
+  sitemapUrl: string;
   maxDepth: number;
   maxCrawlTime: number;
   respectRobots: boolean;
@@ -109,6 +110,7 @@ export interface AppFields {
   seedUrl: string;
   listMode: boolean;
   urlList: string;
+  sitemapUrl: string;
   maxDepth: number;
   respectRobots: boolean;
   checkSitemap: boolean;
@@ -245,6 +247,7 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
     sitePass: '',
     listMode: false,
     urlList: '',
+    sitemapUrl: '',
     seedUrlsByProject: {} as Record<string, string>,
     urlListByProject: {} as Record<string, string>,
     configByProject: {} as Record<string, CrawlFormConfig>,
@@ -644,6 +647,7 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
       seedUrl: state.seedUrl,
       listMode: state.listMode,
       urlList: state.urlList,
+      sitemapUrl: state.sitemapUrl,
       maxDepth: state.maxDepth,
       maxCrawlTime: state.maxCrawlTime,
       respectRobots: state.respectRobots,
@@ -663,6 +667,7 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
   function applyFormConfig(cfg: CrawlFormConfig) {
     state.listMode = cfg.listMode ?? false;
     state.urlList = cfg.urlList ?? '';
+    state.sitemapUrl = cfg.sitemapUrl ?? '';
     state.maxDepth = cfg.maxDepth ?? 10;
     state.maxCrawlTime = cfg.maxCrawlTime ?? 3600;
     state.respectRobots = cfg.respectRobots ?? true;
@@ -690,6 +695,7 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
           seedUrl: cfg.seed_urls?.[0] ?? '',
           listMode: (cfg.url_list?.length ?? 0) > 0,
           urlList: cfg.url_list?.join('\n') ?? '',
+          sitemapUrl: cfg.sitemap_url ?? '',
           maxDepth: cfg.max_depth ?? 10,
           maxCrawlTime: cfg.max_crawl_time_secs ?? 3600,
           respectRobots: cfg.respect_robots ?? true,
@@ -912,6 +918,7 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
         {
           seed_urls: state.listMode ? [] : [state.seedUrl],
           url_list: listedUrls,
+          sitemap_url: state.listMode && state.sitemapUrl.trim() ? state.sitemapUrl.trim() : null,
           max_depth: state.maxDepth,
           respect_robots: state.respectRobots,
           check_sitemap: state.checkSitemap,

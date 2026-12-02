@@ -300,31 +300,33 @@ mod tests {
     #[test]
     fn test_apply_localized_issues_overrides_by_id() {
         use crate::models::SeoIssueCount;
-        let mut overview = SeoOverview::default();
-        overview.top_issues = vec![
-            SeoIssueCount {
-                id: "missing_title".to_string(),
-                category: "meta".to_string(),
-                severity: "error".to_string(),
-                occurrences: 2,
-                impact_score: 6,
-                message: "Missing <title>".to_string(),
-                guidance: "Add a title.".to_string(),
-                evidence: None,
-                examples: Vec::new(),
-            },
-            SeoIssueCount {
-                id: "other_check".to_string(),
-                category: "meta".to_string(),
-                severity: "warning".to_string(),
-                occurrences: 1,
-                impact_score: 2,
-                message: "Something else".to_string(),
-                guidance: "Fix it.".to_string(),
-                evidence: None,
-                examples: Vec::new(),
-            },
-        ];
+        let overview = SeoOverview {
+            top_issues: vec![
+                SeoIssueCount {
+                    id: "missing_title".to_string(),
+                    category: "meta".to_string(),
+                    severity: "error".to_string(),
+                    occurrences: 2,
+                    impact_score: 6,
+                    message: "Missing <title>".to_string(),
+                    guidance: "Add a title.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                },
+                SeoIssueCount {
+                    id: "other_check".to_string(),
+                    category: "meta".to_string(),
+                    severity: "warning".to_string(),
+                    occurrences: 1,
+                    impact_score: 2,
+                    message: "Something else".to_string(),
+                    guidance: "Fix it.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                },
+            ],
+            ..Default::default()
+        };
         let out = apply_localized_issues(
             overview,
             &[LocalizedIssue {
