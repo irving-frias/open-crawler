@@ -253,5 +253,8 @@ H5 problemas/responsive → H6 a11y/docs.
   estados vacíos inline de `ResultsTable` (sin resultados / sin coincidencias),
   `+page.svelte` (sin proyecto), `SemanticDashboard` (sin issues),
   `Duplicates` y `Keywords`.
+- UI-041 completada: `src/lib/components/KpiCard.svelte` (label, value, tone
+  default/warning/danger/success, `href` opcional, `hint`). `Dashboard.svelte`
+  usa las 9 tarjetas con paridad visual y padding reducido en densidad compacta.
 
 <!-- Añadir nuevas entradas al final con fecha y resumen de lo hecho/pendiente. -->

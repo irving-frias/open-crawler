@@ -5,6 +5,7 @@
   import { translateIssueName } from '#lib/i18n-issues.ts';
   import DonutChart from '#lib/components/charts/DonutChart.svelte';
   import BarChart from '#lib/components/charts/BarChart.svelte';
+  import KpiCard from '#lib/components/KpiCard.svelte';
   import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 
@@ -104,50 +105,41 @@
 {:else if stats}
   <div class="dashboard">
     <div class="stat-grid">
-      <div class="stat-card">
-        <span class="stat-label">{m['dashboard.total_pages']()}</span>
-        <span class="stat-value">{stats.total_pages.toLocaleString()}</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">{m['dashboard.indexed_pages']()}</span>
-        <span class="stat-value">{stats.indexed_pages.toLocaleString()}</span>
-      </div>
-      <div class="stat-card stat-danger">
-        <span class="stat-label">{m['dashboard.broken_pages']()}</span>
-        <span class="stat-value">{stats.broken_pages.toLocaleString()}</span>
-      </div>
-      <div class="stat-card stat-warning">
-        <span class="stat-label">{m['dashboard.blocked_pages']()}</span>
-        <span class="stat-value">{stats.blocked_pages.toLocaleString()}</span>
-      </div>
-      <div class="stat-card stat-warning">
-        <span class="stat-label">{m['dashboard.duplicates']()}</span>
-        <span class="stat-value">{stats.duplicate_count.toLocaleString()}</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">{m['dashboard.avg_load']()}</span>
-        <span class="stat-value">
-          {Math.round(stats.avg_load_ms).toLocaleString()}{m['dashboard.unit_ms']()}
-        </span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">{m['dashboard.avg_size']()}</span>
-        <span class="stat-value">{formatBytes(stats.avg_size_bytes)}</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-label">{m['dashboard.avg_readability']()}</span>
-        <span class="stat-value">
-          {stats.avg_readability != null ? Math.round(stats.avg_readability) : '—'}
-        </span>
-      </div>
-      <div class="stat-card stat-seo">
-        <span class="stat-label">{m['seo.label']()}</span>
-        <span class="stat-value">
-          {stats.avg_seo_score != null
-            ? `${Math.round(stats.avg_seo_score)} · ${seoGrade(stats.avg_seo_score)}`
-            : '—'}
-        </span>
-      </div>
+      <KpiCard label={m['dashboard.total_pages']()} value={stats.total_pages.toLocaleString()} />
+      <KpiCard
+        label={m['dashboard.indexed_pages']()}
+        value={stats.indexed_pages.toLocaleString()}
+      />
+      <KpiCard
+        label={m['dashboard.broken_pages']()}
+        value={stats.broken_pages.toLocaleString()}
+        tone="danger"
+      />
+      <KpiCard
+        label={m['dashboard.blocked_pages']()}
+        value={stats.blocked_pages.toLocaleString()}
+        tone="warning"
+      />
+      <KpiCard
+        label={m['dashboard.duplicates']()}
+        value={stats.duplicate_count.toLocaleString()}
+        tone="warning"
+      />
+      <KpiCard
+        label={m['dashboard.avg_load']()}
+        value={`${Math.round(stats.avg_load_ms).toLocaleString()}${m['dashboard.unit_ms']()}`}
+      />
+      <KpiCard label={m['dashboard.avg_size']()} value={formatBytes(stats.avg_size_bytes)} />
+      <KpiCard
+        label={m['dashboard.avg_readability']()}
+        value={stats.avg_readability != null ? String(Math.round(stats.avg_readability)) : '—'}
+      />
+      <KpiCard
+        label={m['seo.label']()}
+        value={stats.avg_seo_score != null
+          ? `${Math.round(stats.avg_seo_score)} · ${seoGrade(stats.avg_seo_score)}`
+          : '—'}
+      />
     </div>
 
     <div class="dash-row">
@@ -228,37 +220,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;
-  }
-
-  .stat-card {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 16px;
-    background: var(--bg-card);
-    border: none;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--neu-raised-md);
-  }
-
-  .stat-label {
-    font-size: 0.8rem;
-    color: var(--text-muted);
-  }
-
-  .stat-value {
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--text);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .stat-danger .stat-value {
-    color: var(--danger);
-  }
-
-  .stat-warning .stat-value {
-    color: var(--warning);
   }
 
   .dash-row {
