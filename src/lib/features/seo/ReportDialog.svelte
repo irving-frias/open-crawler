@@ -5,6 +5,7 @@
   import type { SeoOverview } from '#lib/api/types.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
+  import { openPath } from '@tauri-apps/plugin-opener';
   import { toast } from 'svelte-sonner';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -66,7 +67,14 @@
         localized_issues: overview ? localizeWorklistIssues(overview.top_issues) : [],
       };
       const result = await exportReportPdf(projectId, options, path);
-      toast.success(m['report.done']({ path: result.path }));
+      toast.success(m['report.done']({ path: result.path }), {
+        action: {
+          label: m['report.open_file'](),
+          onClick: () => {
+            openPath(result.path).catch((e) => toast.error(String(e)));
+          },
+        },
+      });
       open = false;
     } catch (e) {
       toast.error(String(e));

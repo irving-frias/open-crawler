@@ -459,6 +459,7 @@
   "report.export": "Export PDF",
   "report.exporting": "Generating report…",
   "report.done": "Report saved to {path}",
+  "report.open_file": "Open",
   "report.brand_note": "With {agency} branding.",
   "report.no_brand": "No branding configured. Set it in Settings → White label.",
   "report.open": "PDF report",

@@ -9,9 +9,9 @@ use crate::db::CrawlRepo;
 use crate::models::{CrawlResult, PageLink, RedirectRecord};
 use crate::AppState;
 
-const DEFAULT_BATCH_SIZE: usize = 50;
+const DEFAULT_BATCH_SIZE: usize = 500;
 const MAX_BATCH_SIZE: usize = 500;
-const DEFAULT_FLUSH_INTERVAL_MS: u64 = 2000;
+const DEFAULT_FLUSH_INTERVAL_MS: u64 = 10000;
 
 pub enum CrawlResultMsg {
     Page(Box<CrawlResult>),

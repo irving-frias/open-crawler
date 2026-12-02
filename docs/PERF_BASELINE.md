@@ -148,3 +148,107 @@ Residual T14: `get_filter_options` sigue por encima del presupuesto en
 frío por los escaneos del índice de `page_issues`; hacerlos instantáneos
 exigiría materializar los valores distintos por proyecto (misma técnica
 que los contadores SEO). En caliente / SSD local son < 0,5 s.
+
+## R0. Re-medición 2026-12-02 (post-T54)
+
+Re-ejecución del harness de T10 sobre el main actual (T54 en main), con el
+binario release `open-crawler-mcp` (21 MB) + `perf-baseline`, mismos sitios
+sintéticos 10k/100k y misma configuración (concurrencia 10, `delay_ms` 0).
+Entorno: VM de trabajo (1,5 CPU compartidas, ~8 GB RAM).
+
+| Métrica | 10k (T10) | 10k (2026-12-02) | 100k (T10) | 100k (2026-12-02, parcial) |
+| ------- | --------- | ---------------- | ---------- | -------------------------- |
+| Crawl (tiempo total) | 64,8 s | **55 s** (10.002 págs) | 2059,9 s | interrumpido a las ~27.100 págs fetcheadas (26.506 en DB), ~1.088 s |
+| Págs/s | ~154 | **~182** | ~48,6 | ~31,5 a las 21,6k; **~14 en el último tramo** (21,6k→27,1k en 402 s) |
+| Tamaño .db | 634 MB | **658 MB** (689.709.056 B) | 6,0 GiB | **1,65 GB** a las 26,5k págs (~64 KB/pág) |
+| RSS pico del crawl | n/d | **603 MB** (617.424 KB) | n/d | n/d (el wrapper no llegó a escribirlo) |
+| `get_results` p1 / p100 | n/d | **<1 ms / <1 ms** (mediana de 3) | 138 / 339 ms | n/d |
+| `get_results` búsqueda "pagina" | n/d | **6 ms** | 145.255 ms → 328 ms (T14) | n/d |
+| `count_seo_rows` | n/d | **<1 ms** | 151.973 ms → 7 ms (T14) | n/d |
+| `get_filter_options` | n/d | **16 ms** | 29.288 ms → 18.831 ms (T14) | n/d |
+| `get_page_detail` | n/d | **<1 ms** | n/d | n/d |
+| Comparación entre snapshots | n/d | n/d (necesita 2 snapshots; el crawl fresco crea 1) | n/d | n/d |
+| `compute_seo_clusters` | 8,5 s (T13) | **38,2 s** (0 clusters; ver nota) | 138,6 s (T13) | n/d |
+
+Nota SPK-1 (2026-12-02): el 38,2 s NO es una regresión. La función es
+byte-idéntica a T13 y los datos también (20,0 keywords/pág, 45 distintas);
+re-medido: 38,2 / 20,4 / 17,3 s según el momento. La dispersión es el
+entorno (caché fría + disco compartido). Dentro del crawl cuesta ~0,1 s
+(caché caliente). El número standalone es un peor caso con caché fría.
+
+### Hallazgos R0
+
+1. **La velocidad se desploma con el tamaño de la DB (confirmado por
+   SPK-1).** A 10k el crawl va a 208 págs/s (fetch+guardado); a 100k el
+   ritmo cae a ~31 págs/s a las 21,6k páginas y a ~14 págs/s en el último
+   tramo medido. La latencia de fetch es plana (mediana 5–7 ms, p95
+   ~40 ms, todos los minutos): la caída es post-fetch. Mecanismo: el
+   `DbWriter` vacía cada 50 págs / 2 s con pragmas SQLite por defecto
+   (caché ~8 MB, `synchronous` FULL, journal delete); al crecer la DB
+   cada lote (SELECT de ids + DELETE de normalizadas + INSERTs +
+   índices) falla más la caché → I/O aleatorio por lote. Palanca
+   recomendada: pragmas (`cache_size` 64–256 MB, WAL +
+   `synchronous` NORMAL) + lote 50 → 500; si no basta, R6 (spool
+   de HTML a disco).
+2. **Los clusters NO son el problema (corrección SPK-1).** El 38,2 s
+   frente a 8,5 s en T13 no es una regresión: función byte-idéntica, datos
+   idénticos, y re-medido varía 17–38 s por el entorno (caché fría + disco
+   compartido). Dentro del crawl el clustering cuesta ~0,1 s. El crawl de
+   10k son 48,6 s de fetch+guardado + 1,4 s snapshot + ~4,9 s detección de
+   duplicados + ~0,1 s clusters. Lo que pesa es el punto 1 (escritura).
+3. **El binario headless enlaza libwebkit2gtk.** `open-crawler-mcp` no
+   arranca sin `libwebkit2gtk-4.1.so.0` (exit 127) aunque no tenga GUI.
+   Sin esas libs no hay medición ni crawl headless.
+4. **Incidentes durante la medición.** El primer intento del 100k murió a
+   los ~57 s por un reemplazo de la VM (~15:31) que mató todos los procesos
+   en segundo plano y borró las libs Tauri (hasta los `.so.0` de runtime);
+   el segundo intento falló al arrancar por las libs. La medición se
+   completó tras restaurar las libs y correr en primer plano. La columna
+   100k queda parcial por decisión de Irving ("corta con esto"): el crawl
+   se detuvo a las ~27.100 páginas.
+
+### Procedimiento (repetible por tarea)
+
+`~/workspace/.tmp/r0-run.sh` (10k completo + 100k en segundo plano) y
+`~/workspace/.tmp/r0-100k-run.sh` (100k en primer plano, con `set -e`).
+Servidores: `python3 -m http.server 8899` en `site-10k`,
+`8900` en `site-100k` (usar `--directory` con ruta absoluta; un `cd` en
+subshell deja el segundo servidor sirviendo el directorio equivocado).
+Medición de RSS: `~/workspace/.tmp/rss_run.py` (poll de `VmHWM` cada 0,2 s;
+`/usr/bin/time` no existe en la VM). Logs y DBs en
+`~/workspace/.tmp/perf/` (`perf-10k-r0.db`, `perf-100k-r0.db` parcial,
+`r0-*-crawl.log`, `r0-*-queries.log`, `r0-*-clusters.log`).
+
+## R8. Ajuste SQLite: lote 500 + intervalo 10 s + caché 128 MB (2026-12-02)
+
+Medido con el mismo harness R0 (sitios y configs idénticos), binario release
+con el cambio. El 100k se midió como ventana de 10 min exactos (600 s) por
+`timeout`, no como crawl completo.
+
+| Métrica | R0 | R8 | Cambio |
+| ------- | --- | --- | ------ |
+| Crawl 10k (fetch+guardado) | 48,6 s | **46,2 s** | −5% |
+| Crawl 10k total (con snapshot+duplicados+clusters) | 55,1 s | n/d (mismo post-proceso) | — |
+| 100k, páginas en los primeros 10 min | ~18.600 | **52.297** | **×2,8** |
+| 100k, ritmo medio en la ventana | ~31 págs/s | **~87 págs/s** | ×2,8 |
+| 100k, mejor minuto | 4.876 (81/s) | **13.698 (228/s)** | ×2,8 |
+| 100k, último minuto de la ventana | ~500–1.000 | **4.997 (83/s)** | ×5–10 |
+| DB 10k | 689.709.056 B | 689.336.320 B | ~igual |
+| RSS pico 10k | 603 MB | **656 MB** | +53 MB (lotes mayores + caché 128 MB) |
+| Consultas 10k (mediana de 3) | <1 ms salvo búsqueda 6 ms, filtros 16 ms | **idénticas** (p100 1 ms vs 0 ms, ruido) | sin cambio |
+| Latencia de fetch 100k (mediana) | 5–7 ms | **4–6 ms** | plana |
+
+Lectura: el lote grande ayuda mucho más a 100k que a 10k (a 10k el ritmo
+ya era alto y los lotes eran de 50 págs; a 100k el temporizador de 2 s
+vaciaba lotes de ~28 págs y el coste fijo por transacción dominaba). El
+ritmo SIGUE cayendo con el tamaño de la DB (228/s al inicio → ~40/s a
+las 52k págs), así que el problema de fondo (escritura por página sobre
+una DB creciente) no está resuelto: el siguiente paso es R6 (spool de
+HTML a disco). Corrección a SPK-1: los pragmas WAL/NORMAL/caché 64 MB ya
+estaban en `open_app_state` desde T6; R8 solo subió la caché a 128 MB y
+el lote. Incidentes: el build release falló una vez por las libs Tauri
+borradas de nuevo (restauradas en 8 s); los servidores HTTP estaban
+caídos tras un reinicio del servicio (relanzados con `--directory`
+absoluto). Logs: `r8-10k-crawl.log`, `r8-10k-queries.log`,
+`r8-100k-window.log`; DBs `perf-10k-r8.db`, `perf-100k-r8.db` (parcial,
+ventana).

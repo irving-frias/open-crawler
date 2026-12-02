@@ -74,8 +74,8 @@ pub fn open_app_state(db_path: &std::path::Path) -> Result<AppState, crate::erro
     // the latest transactions on OS power loss (never DB corruption).
     // This is the single biggest write-throughput lever for the DbWriter.
     conn.pragma_update(None, "synchronous", "NORMAL")?;
-    // 64MB page cache (negative value = kilobytes) and mmap for fast reads.
-    conn.pragma_update(None, "cache_size", -65536)?;
+    // 128MB page cache (negative value = kilobytes) and mmap for fast reads.
+    conn.pragma_update(None, "cache_size", -131072)?;
     conn.pragma_update(None, "mmap_size", 268435456)?;
     // Keep sort/intermediate results out of the disk for the json_each
     // grouping and ORDER BY queries.
@@ -107,6 +107,15 @@ pub fn run() {
 
     let builder = {
         let base = tauri::Builder::default()
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                // A second launch focuses the existing main window instead of
+                // opening a second instance (which would fight over the DB).
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_focus();
+                }
+            }))
+            .plugin(tauri_plugin_opener::init())
+            .plugin(tauri_plugin_window_state::Builder::default().build())
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_fs::init())
             .plugin(tauri_plugin_notification::init())

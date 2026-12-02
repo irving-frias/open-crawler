@@ -459,6 +459,7 @@
   "report.export": "Exportar PDF",
   "report.exporting": "Generando informe…",
   "report.done": "Informe guardado en {path}",
+  "report.open_file": "Abrir",
   "report.brand_note": "Con la marca de {agency}.",
   "report.no_brand": "Sin marca configurada. Configúrala en Ajustes → Marca blanca.",
   "report.open": "Informe PDF",
