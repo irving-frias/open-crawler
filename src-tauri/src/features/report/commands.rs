@@ -13,6 +13,7 @@ use tokio::sync::RwLock;
 
 use crate::error::AppError;
 use crate::features::with_repo_arc;
+use crate::models::SeoOverview;
 use crate::AppState;
 
 use super::pdf::{build_report_pdf, ReportData};
@@ -24,6 +25,37 @@ pub struct ReportOptions {
     pub include_summary: bool,
     pub include_worklist: bool,
     pub include_top_urls: bool,
+    /// `"es"` or `"en"` — the language selected in the app.
+    #[serde(default)]
+    pub locale: String,
+    /// Work-list issues already localized by the frontend (it owns the check
+    /// translations); the DB stores them in English.
+    #[serde(default)]
+    pub localized_issues: Vec<LocalizedIssue>,
+}
+
+/// One work-list issue with its localized text.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LocalizedIssue {
+    pub id: String,
+    pub message: String,
+    pub guidance: String,
+}
+
+/// Replaces the stored (English) message/guidance of each top issue with the
+/// frontend-localized text when one was sent for that id. Issues without a
+/// localized entry keep the stored text.
+fn apply_localized_issues(mut overview: SeoOverview, localized: &[LocalizedIssue]) -> SeoOverview {
+    if localized.is_empty() {
+        return overview;
+    }
+    for issue in overview.top_issues.iter_mut() {
+        if let Some(l) = localized.iter().find(|l| l.id == issue.id) {
+            issue.message = l.message.clone();
+            issue.guidance = l.guidance.clone();
+        }
+    }
+    overview
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -50,12 +82,20 @@ pub(crate) async fn export_report_pdf_inner(
     file_path: String,
 ) -> Result<ReportExportResult, AppError> {
     let include_top = options.include_top_urls;
+    let ReportOptions {
+        include_summary,
+        include_worklist,
+        include_top_urls,
+        locale,
+        localized_issues,
+    } = options;
     let data = with_repo_arc(state, move |repo| {
         let project = repo
             .get_project(&project_id)?
             .ok_or_else(|| AppError::Crawl(format!("Project not found: {project_id}")))?;
         let health = repo.get_health_score(&project_id)?;
-        let overview = repo.get_seo_overview(&project_id)?;
+        let overview =
+            apply_localized_issues(repo.get_seo_overview(&project_id)?, &localized_issues);
         let worst_pages = if include_top {
             repo.get_worst_pages(&project_id, 10)?
         } else {
@@ -78,15 +118,16 @@ pub(crate) async fn export_report_pdf_inner(
         Ok(ReportData {
             project_name: project.name,
             crawl_date,
+            locale,
             agency_name,
             agency_color,
             logo_bytes,
             health,
             overview,
             worst_pages,
-            include_summary: options.include_summary,
-            include_worklist: options.include_worklist,
-            include_top_urls: options.include_top_urls,
+            include_summary,
+            include_worklist,
+            include_top_urls,
         })
     })
     .await?;
@@ -213,6 +254,12 @@ mod tests {
                 include_summary: true,
                 include_worklist: true,
                 include_top_urls: true,
+                locale: "es".to_string(),
+                localized_issues: vec![LocalizedIssue {
+                    id: "missing_title".to_string(),
+                    message: "Falta el título".to_string(),
+                    guidance: "Añade un title.".to_string(),
+                }],
             },
             path.to_string_lossy().to_string(),
         )
@@ -240,12 +287,58 @@ mod tests {
                 include_summary: true,
                 include_worklist: true,
                 include_top_urls: true,
+                locale: "es".to_string(),
+                localized_issues: Vec::new(),
             },
             path.to_string_lossy().to_string(),
         )
         .await;
         assert!(result.is_err());
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn test_apply_localized_issues_overrides_by_id() {
+        use crate::models::SeoIssueCount;
+        let mut overview = SeoOverview::default();
+        overview.top_issues = vec![
+            SeoIssueCount {
+                id: "missing_title".to_string(),
+                category: "meta".to_string(),
+                severity: "error".to_string(),
+                occurrences: 2,
+                impact_score: 6,
+                message: "Missing <title>".to_string(),
+                guidance: "Add a title.".to_string(),
+                evidence: None,
+                examples: Vec::new(),
+            },
+            SeoIssueCount {
+                id: "other_check".to_string(),
+                category: "meta".to_string(),
+                severity: "warning".to_string(),
+                occurrences: 1,
+                impact_score: 2,
+                message: "Something else".to_string(),
+                guidance: "Fix it.".to_string(),
+                evidence: None,
+                examples: Vec::new(),
+            },
+        ];
+        let out = apply_localized_issues(
+            overview,
+            &[LocalizedIssue {
+                id: "missing_title".to_string(),
+                message: "Falta el título".to_string(),
+                guidance: "Añade un title.".to_string(),
+            }],
+        );
+        assert_eq!(out.top_issues[0].message, "Falta el título");
+        assert_eq!(out.top_issues[0].guidance, "Añade un title.");
+        assert_eq!(
+            out.top_issues[1].message, "Something else",
+            "issues without a localized entry keep the stored text"
+        );
     }
 
     #[test]

@@ -1,7 +1,10 @@
 <script lang="ts">
   import { getSettings } from '#lib/api/settings.ts';
-  import { exportReportPdf, type ReportOptions } from '#lib/api/report.ts';
+  import { getSeoOverview } from '#lib/api/seo.ts';
+  import { exportReportPdf, localizeWorklistIssues, type ReportOptions } from '#lib/api/report.ts';
+  import type { SeoOverview } from '#lib/api/types.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { getLocale } from '#lib/paraglide/runtime.js';
   import { toast } from 'svelte-sonner';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -19,9 +22,13 @@
   let includeTopUrls = $state(true);
   let exporting = $state(false);
   let agencyName = $state('');
+  let overview = $state<SeoOverview | null>(null);
 
   $effect(() => {
-    if (open) loadBrand();
+    if (open) {
+      loadBrand();
+      loadOverview();
+    }
   });
 
   async function loadBrand() {
@@ -30,6 +37,14 @@
       agencyName = settings.agency_name ?? '';
     } catch {
       agencyName = '';
+    }
+  }
+
+  async function loadOverview() {
+    try {
+      overview = await getSeoOverview(projectId);
+    } catch {
+      overview = null;
     }
   }
 
@@ -47,6 +62,8 @@
         include_summary: includeSummary,
         include_worklist: includeWorklist,
         include_top_urls: includeTopUrls,
+        locale: getLocale(),
+        localized_issues: overview ? localizeWorklistIssues(overview.top_issues) : [],
       };
       const result = await exportReportPdf(projectId, options, path);
       toast.success(m['report.done']({ path: result.path }));
