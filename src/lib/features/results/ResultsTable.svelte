@@ -14,6 +14,7 @@
     BookOpenText,
     Gauge,
   } from '@lucide/svelte';
+  import EmptyState from '#lib/components/EmptyState.svelte';
   import { Input } from '#lib/components/ui/input/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
@@ -188,15 +189,12 @@
   </div>
 
   {#if items.length === 0}
-    <div class="empty-state">
-      {#if localSearch}
-        <SearchX class="empty-icon" />
-        <span class="empty-title">{m['results.no_search_matches']({ query: localSearch })}</span>
-      {:else}
-        <Database class="empty-icon" />
-        <span class="empty-title">{m['results.no_results']()}</span>
-      {/if}
-    </div>
+    <EmptyState
+      icon={localSearch ? SearchX : Database}
+      title={localSearch
+        ? m['results.no_search_matches']({ query: localSearch })
+        : m['results.no_results']()}
+    />
   {:else}
     <div class="rows-body" bind:this={scrollContainer}>
       {#each rows as row (row.page.id)}
@@ -617,30 +615,6 @@
     color: var(--success);
     font-size: 0.85rem;
     font-weight: 500;
-  }
-
-  .empty-state {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    padding: 48px 20px;
-    text-align: center;
-    color: var(--text-muted);
-    font-size: 0.9rem;
-  }
-
-  .empty-icon {
-    width: 36px;
-    height: 36px;
-    color: var(--border-muted);
-  }
-
-  .empty-title {
-    font-size: 0.9rem;
-    max-width: 420px;
-    overflow-wrap: break-word;
   }
 
   .issue-detail {

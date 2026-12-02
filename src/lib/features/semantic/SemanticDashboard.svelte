@@ -22,6 +22,7 @@
     TriangleAlert,
     ChevronRight,
   } from '@lucide/svelte';
+  import EmptyState from '#lib/components/EmptyState.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
   import SeverityBadge from '#lib/components/SeverityBadge.svelte';
@@ -174,7 +175,7 @@
     {:else if error}
       <div class="dashboard-error">{error}</div>
     {:else if issueCounts.length === 0}
-      <div class="dashboard-empty">{m['dashboard.no_issues']()}</div>
+      <EmptyState compact title={m['dashboard.no_issues']()} />
     {:else}
       <!-- Severity Summary Bar -->
       <div class="severity-bar">
@@ -290,15 +291,11 @@
     gap: 4px;
   }
 
-  .dashboard-error,
-  .dashboard-empty {
+  .dashboard-error {
     padding: 24px;
     text-align: center;
-    color: var(--text-muted);
-    font-size: 0.9rem;
-  }
-  .dashboard-error {
     color: var(--danger);
+    font-size: 0.9rem;
   }
 
   /* Severity Bar */

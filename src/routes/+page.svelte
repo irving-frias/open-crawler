@@ -5,6 +5,7 @@
   import { navigation } from '#lib/navigation.svelte.ts';
   import * as api from '#lib/api/index.ts';
   import AppFrame from '#lib/components/layout/AppFrame.svelte';
+  import EmptyState from '#lib/components/EmptyState.svelte';
   import AppHeader from '#lib/features/project/AppHeader.svelte';
   import ProjectLauncher from '#lib/features/project/ProjectLauncher.svelte';
   import DeleteProjectDialog from '#lib/features/project/DeleteProjectDialog.svelte';
@@ -193,9 +194,11 @@
       </div>
     {:else if !app.selectedProjectId}
       <div class="no-project">
-        <SearchX class="no-project-icon" />
-        <h2>{m['app.select_project']()}</h2>
-        <p>{m['app.select_project_hint']()}</p>
+        <EmptyState
+          icon={SearchX}
+          title={m['app.select_project']()}
+          description={m['app.select_project_hint']()}
+        />
       </div>
     {:else}
       <div class="project-header">
@@ -358,17 +361,6 @@
     justify-content: center;
     gap: 6px;
     color: var(--text-muted);
-  }
-
-  :global(.no-project-icon) {
-    width: 48px;
-    height: 48px;
-    color: var(--border-muted);
-    margin-bottom: 8px;
-  }
-
-  .no-project h2 {
-    color: var(--text-secondary);
   }
 
   .project-header h2 {

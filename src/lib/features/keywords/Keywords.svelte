@@ -3,6 +3,7 @@
   import type { KeywordAggregate } from '#lib/api/types.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { RefreshCw, TriangleAlert, Search, ChevronDown } from '@lucide/svelte';
+  import EmptyState from '#lib/components/EmptyState.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -106,7 +107,7 @@
       {error}
     </div>
   {:else if keywords.length === 0}
-    <div class="p-4 text-sm text-muted-foreground">{m['keywords.empty']()}</div>
+    <EmptyState compact title={m['keywords.empty']()} />
   {:else}
     <div class="keywords-grid">
       {#each keywords as kw (kw.keyword)}

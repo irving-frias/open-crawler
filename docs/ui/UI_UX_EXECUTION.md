@@ -248,5 +248,10 @@ H5 problemas/responsive → H6 a11y/docs.
   `+page.svelte` compone con `AppFrame` (launcher sigue sin montarlo); estilos
   de layout movidos al componente. Sin sidebar el resultado visual es idéntico.
   `PageDetailPanel` y `Splash` pasan al snippet `overlays` (siguen lazy).
+- UI-044 completada: `src/lib/components/EmptyState.svelte` (icono opcional,
+  título, descripción, snippet de acción, variante `compact`). Sustituye los
+  estados vacíos inline de `ResultsTable` (sin resultados / sin coincidencias),
+  `+page.svelte` (sin proyecto), `SemanticDashboard` (sin issues),
+  `Duplicates` y `Keywords`.
 
 <!-- Añadir nuevas entradas al final con fecha y resumen de lo hecho/pendiente. -->

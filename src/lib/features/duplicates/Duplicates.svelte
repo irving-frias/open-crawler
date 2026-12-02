@@ -3,6 +3,7 @@
   import type { DuplicateGroup } from '#lib/api/types.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { Copy, Check, RefreshCw, TriangleAlert, Files, ChevronDown } from '@lucide/svelte';
+  import EmptyState from '#lib/components/EmptyState.svelte';
   import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
   import { severityVariant, statusSeverity } from '#lib/severity-ui.ts';
@@ -125,7 +126,7 @@
       {error}
     </div>
   {:else if groups.length === 0}
-    <div class="p-4 text-sm text-muted-foreground">{m['duplicates.empty']()}</div>
+    <EmptyState compact title={m['duplicates.empty']()} />
   {:else}
     <div class="groups-list">
       {#each groups as group (group.id)}
