@@ -35,6 +35,9 @@ pub enum AppError {
     #[error("PageSpeed API error: {0}")]
     Pagespeed(String),
 
+    #[error("CrUX API error: {0}")]
+    Crux(String),
+
     #[error("Archive error: {0}")]
     Archive(#[from] zip::result::ZipError),
 }

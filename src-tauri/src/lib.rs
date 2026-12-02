@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod crawler;
+pub mod crux;
 pub mod db;
 pub mod error;
 pub mod features;
@@ -233,6 +234,8 @@ pub fn run() {
             // pagespeed
             crate::commands::get_pagespeed_score,
             crate::commands::get_pagespeed_scores_bulk,
+            // crux
+            crate::commands::get_crux_record,
             // seo
             crate::commands::get_seo_audit,
             crate::commands::run_seo_audit,

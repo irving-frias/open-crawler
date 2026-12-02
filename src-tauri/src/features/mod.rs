@@ -2,6 +2,7 @@ pub mod alerts;
 pub mod analytics;
 pub mod app;
 pub mod crawl;
+pub mod crux;
 pub mod export;
 pub mod extraction;
 pub mod links;

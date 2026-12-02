@@ -266,6 +266,18 @@ export interface PageSpeedData {
   error?: string | null;
 }
 
+export interface CruxRecord {
+  level: 'url' | 'origin';
+  origin: string;
+  url?: string | null;
+  lcp_p75_ms?: number | null;
+  inp_p75_ms?: number | null;
+  cls_p75?: number | null;
+  collection_start?: string | null;
+  collection_end?: string | null;
+  cached?: boolean;
+}
+
 export interface ProxyConfig {
   url: string;
   username?: string | null;

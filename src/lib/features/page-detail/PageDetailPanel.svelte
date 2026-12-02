@@ -6,9 +6,17 @@
     suggestFix,
     getSettings,
   } from '#lib/api/index.ts';
+  import {
+    getCruxRecord,
+    cruxRating,
+    cruxRatingColor,
+    formatCruxMs,
+    formatCruxCls,
+  } from '#lib/api/crux.ts';
   import type {
     PageLink,
     PageSpeedData,
+    CruxRecord,
     CrawlResult,
     SeoAuditResult,
     FixSuggestion,
@@ -35,6 +43,7 @@
     Gauge,
     Loader2,
     RotateCw,
+    Users,
     Share2,
     ChevronDown,
     ScanSearch,
@@ -84,6 +93,9 @@
   let pagespeed = $state<PageSpeedData | null>(null);
   let pagespeedLoading = $state(false);
   let pagespeedError = $state('');
+  let crux = $state<CruxRecord | null>(null);
+  let cruxLoading = $state(false);
+  let cruxError = $state('');
   let seoAudit = $state<SeoAuditResult | null>(null);
   let seoLoading = $state(false);
   let seoError = $state('');
@@ -97,6 +109,8 @@
       activeTab = 'overview';
       pagespeed = null;
       pagespeedError = '';
+      crux = null;
+      cruxError = '';
       seoAudit = null;
       seoError = '';
     }
@@ -109,6 +123,8 @@
     activeTab = 'overview';
     pagespeed = null;
     pagespeedError = '';
+    crux = null;
+    cruxError = '';
     seoAudit = null;
     seoError = '';
     try {
@@ -182,6 +198,19 @@
       pagespeedError = String(e);
     } finally {
       pagespeedLoading = false;
+    }
+  }
+
+  async function runCruxAudit() {
+    if (!detail?.url) return;
+    cruxLoading = true;
+    cruxError = '';
+    try {
+      crux = await getCruxRecord(detail.project_id, detail.url);
+    } catch (e) {
+      cruxError = String(e);
+    } finally {
+      cruxLoading = false;
     }
   }
 
@@ -572,6 +601,28 @@
                   </AccordionHeader>
                   <AccordionContent>
                     {@render pagespeedContent()}
+                  </AccordionContent>
+                </AccordionItem>
+
+                <AccordionItem value="crux" class="overview-full">
+                  <AccordionHeader>
+                    <AccordionTrigger>
+                      <span class="inline-flex items-center gap-2">
+                        <Users class="size-4" />
+                        {m['detail.crux']()}
+                        {#if crux}
+                          <span
+                            class="pagespeed-chip"
+                            style="color: {cruxRatingColor(cruxRating('lcp', crux.lcp_p75_ms))}"
+                          >
+                            {m['detail.crux_field']()}
+                          </span>
+                        {/if}
+                      </span>
+                    </AccordionTrigger>
+                  </AccordionHeader>
+                  <AccordionContent>
+                    {@render cruxContent()}
                   </AccordionContent>
                 </AccordionItem>
 
@@ -1128,6 +1179,101 @@
           >
             <Gauge class="size-3.5" />
             {m['detail.pagespeed_run']()}
+          </Button>
+        </div>
+      {/if}
+    </CardContent>
+  </Card>
+{/snippet}
+
+{#snippet cruxContent()}
+  <Card size="sm">
+    <CardContent class="flex flex-col gap-3 pt-4">
+      {#if cruxLoading}
+        <div class="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 class="size-4 animate-spin" />
+          {m['detail.crux_running']()}
+        </div>
+      {:else if cruxError && !cruxError.includes('Sin datos de campo')}
+        <Alert variant="destructive">{cruxError}</Alert>
+        <div>
+          <Button variant="outline" size="sm" class="gap-1.5" onclick={runCruxAudit}>
+            <RotateCw class="size-3.5" />
+            {m['detail.crux_rerun']()}
+          </Button>
+        </div>
+      {:else if crux}
+        <div class="pagespeed-metrics">
+          {#if crux.lcp_p75_ms != null}
+            <div class="field">
+              <span class="field-label">{m['detail.crux_lcp']()}</span>
+              <span
+                class="field-value"
+                style="color: {cruxRatingColor(cruxRating('lcp', crux.lcp_p75_ms))}"
+              >
+                {formatCruxMs(crux.lcp_p75_ms)}
+              </span>
+            </div>
+          {/if}
+          {#if crux.inp_p75_ms != null}
+            <div class="field">
+              <span class="field-label">{m['detail.crux_inp']()}</span>
+              <span
+                class="field-value"
+                style="color: {cruxRatingColor(cruxRating('inp', crux.inp_p75_ms))}"
+              >
+                {formatCruxMs(crux.inp_p75_ms)}
+              </span>
+            </div>
+          {/if}
+          {#if crux.cls_p75 != null}
+            <div class="field">
+              <span class="field-label">{m['detail.crux_cls']()}</span>
+              <span
+                class="field-value"
+                style="color: {cruxRatingColor(cruxRating('cls', crux.cls_p75))}"
+              >
+                {formatCruxCls(crux.cls_p75)}
+              </span>
+            </div>
+          {/if}
+        </div>
+        <p class="text-sm text-muted-foreground">
+          {crux.level === 'url' ? m['detail.crux_level_url']() : m['detail.crux_level_origin']()}
+          {#if crux.collection_start && crux.collection_end}
+            · {m['detail.crux_window']({
+              start: crux.collection_start,
+              end: crux.collection_end,
+            })}
+          {/if}
+          {#if crux.cached}
+            · {m['detail.crux_cached']()}
+          {/if}
+        </p>
+        <div class="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            class="gap-1.5"
+            onclick={runCruxAudit}
+            disabled={cruxLoading}
+          >
+            <RotateCw class="size-3.5" />
+            {m['detail.crux_rerun']()}
+          </Button>
+        </div>
+      {:else}
+        <p class="text-sm text-muted-foreground">{m['detail.crux_empty']()}</p>
+        <div>
+          <Button
+            variant="outline"
+            size="sm"
+            class="gap-1.5"
+            onclick={runCruxAudit}
+            disabled={cruxLoading}
+          >
+            <Users class="size-3.5" />
+            {m['detail.crux_run']()}
           </Button>
         </div>
       {/if}
