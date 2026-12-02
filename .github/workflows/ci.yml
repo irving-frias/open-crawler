@@ -190,12 +190,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-cargo-
 
+      # CI solo valida que la app compila y empaqueta en cada plataforma: se
+      # desactivan los artefactos del updater (tauri.ci.conf.json) para no
+      # requerir TAURI_SIGNING_PRIVATE_KEY, que solo existe en el workflow de
+      # release (y no está disponible en PRs de forks/Dependabot).
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.ci.conf.json
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v5

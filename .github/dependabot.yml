@@ -28,7 +28,8 @@ updates:
         update-types:
           - version-update:semver-major
 
-  - package-ecosystem: npm
+  # El proyecto usa Bun (bun.lock); el ecosistema npm no puede actualizarlo.
+  - package-ecosystem: bun
     directory: /
     target-branch: main
     schedule:
