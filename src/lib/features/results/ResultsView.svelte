@@ -97,7 +97,7 @@
   });
 </script>
 
-<section class="results-section">
+<section id="results-view" class="results-section">
   <Breadcrumbs {projectName} />
 
   {#if activeTab === 'results'}

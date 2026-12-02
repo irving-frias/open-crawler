@@ -57,7 +57,7 @@
   $effect(() => saveSidebarCollapsed(sidebarCollapsed));
 
   function handleNewCrawl() {
-    navigation.goToTab('results');
+    navigation.goToTab('results', { scroll: false });
     requestAnimationFrame(() => {
       document
         .getElementById('crawl-controls')
@@ -178,7 +178,7 @@
     onDeleteProject={app.requestDelete}
   />
 {:else}
-  <AppFrame>
+  <AppFrame collapsed={sidebarCollapsed}>
     {#snippet header()}
       <AppHeader
         projects={app.projects}

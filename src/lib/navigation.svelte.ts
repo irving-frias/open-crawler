@@ -327,12 +327,28 @@ export const navigation = {
     persist();
   },
 
-  goToTab(tab: TabValue) {
+  /**
+   * Switch to a tab and scroll the results section into view, so the
+   * selected view is what the user sees — the results live below the
+   * crawl-controls form in the same scrollable column, and without the
+   * scroll the tab would switch invisibly off-screen. The scroll also
+   * runs when re-selecting the active tab (the user may have scrolled
+   * back up to the form). Callers that scroll somewhere else themselves
+   * (e.g. "new crawl" scrolls to the form) pass `{ scroll: false }`.
+   */
+  goToTab(tab: TabValue, opts?: { scroll?: boolean }) {
     if (!app) return;
-    if (tab === app.activeTab) return;
-    pushHistory();
-    setTab(tab);
-    persist();
+    if (tab !== app.activeTab) {
+      pushHistory();
+      setTab(tab);
+      persist();
+    }
+    if (opts?.scroll === false) return;
+    requestAnimationFrame(() => {
+      document
+        .getElementById('results-view')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   },
 
   goToDetail(pageId: string) {
