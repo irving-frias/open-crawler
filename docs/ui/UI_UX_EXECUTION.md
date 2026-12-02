@@ -256,5 +256,10 @@ H5 problemas/responsive → H6 a11y/docs.
 - UI-041 completada: `src/lib/components/KpiCard.svelte` (label, value, tone
   default/warning/danger/success, `href` opcional, `hint`). `Dashboard.svelte`
   usa las 9 tarjetas con paridad visual y padding reducido en densidad compacta.
+- UI-022 completada: `src/lib/components/ui/sheet/` (Root, Content con
+  `side: 'right' | 'bottom'`, Overlay, Header, Footer, Title, Description,
+  Close). Construido sobre `bits-ui` Dialog: foco atrapado, Esc y retorno de
+  foco gratis; 0 dependencias nuevas. Bottom respeta
+  `env(safe-area-inset-bottom)` y `max-h-[90dvh]`.
 
 <!-- Añadir nuevas entradas al final con fecha y resumen de lo hecho/pendiente. -->
