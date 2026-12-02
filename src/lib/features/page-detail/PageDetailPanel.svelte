@@ -1333,8 +1333,8 @@
   .fullpage-body {
     height: 100%;
     overflow-y: auto;
-    padding: 24px;
-    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: var(--panel-padding);
+    padding-bottom: calc(var(--panel-padding) + env(safe-area-inset-bottom, 0px));
     overscroll-behavior: contain;
   }
 
@@ -1877,8 +1877,8 @@
     border-color: var(--accent);
   }
   .issue-filter-btn.active {
-    background: var(--accent);
-    border-color: var(--accent);
+    background: var(--accent-solid);
+    border-color: var(--accent-solid);
     color: var(--accent-foreground, #fff);
   }
 

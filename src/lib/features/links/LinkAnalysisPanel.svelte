@@ -802,7 +802,7 @@
   .links-expected-code {
     margin: 0;
     padding: 8px 10px;
-    background: var(--bg);
+    background: var(--bg-input);
     border-radius: 6px;
     font-size: 0.75rem;
     overflow-x: auto;

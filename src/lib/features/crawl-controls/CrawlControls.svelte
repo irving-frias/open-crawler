@@ -536,7 +536,7 @@
     min-width: 0;
     border-radius: var(--radius-lg);
     border: none;
-    background: var(--bg-background);
+    background: var(--bg-input);
     padding: 8px 10px;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.85rem;

@@ -26,6 +26,13 @@
 /* Density (T19, 1.9): compact shrinks paddings and row heights app-wide.
    The focused table row (keyboard navigation, 2.3) always keeps a visible
    outline, in either density. */
+html[data-density='compact'] {
+  /* Tokens de densidad consumidos por tabla, inspector y paginación. */
+  --row-height: var(--row-height-compact);
+  --header-height: var(--header-height-compact);
+  --panel-padding: var(--panel-padding-compact);
+}
+
 html[data-density='compact'] .tree-row {
   height: 24px;
   font-size: 0.8rem;
@@ -39,6 +46,17 @@ html[data-density='compact'] .card,
 html[data-density='compact'] [data-slot='card-content'] {
   padding-top: 12px;
   padding-bottom: 12px;
+}
+/* La tabla de resultados es un grid de divs (no <table>): la densidad se
+   aplica vía --row-height y este ajuste tipográfico. */
+html[data-density='compact'] .table-row {
+  font-size: 0.82rem;
+}
+html[data-density='compact'] .table-row .col-url {
+  gap: 6px;
+}
+html[data-density='compact'] .pagination {
+  padding-top: 6px;
 }
 
 .row-focused {
