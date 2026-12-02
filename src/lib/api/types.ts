@@ -428,6 +428,8 @@ export interface SeoIssueCount {
   category: string;
   severity: string;
   occurrences: number;
+  /** Impact score: occurrences × severity weight (error 3, warning 2, info 1). */
+  impact_score: number;
   message: string;
   guidance: string;
   evidence?: string | null;
@@ -501,6 +503,46 @@ export interface LinkAnalysis {
   top_anchors: AnchorAgg[];
   anchor_quality: AnchorQuality;
   external_domains: DomainAgg[];
+}
+
+export interface OrphanPage {
+  url: string;
+  score: number | null;
+  status_code: number | null;
+}
+
+export interface RankedUrl {
+  url: string;
+  rank: number;
+  inlinks: number;
+}
+
+export interface DepthBucket {
+  depth: number;
+  pages: number;
+}
+
+export interface BrokenInternalLink {
+  url: string;
+  status_code: number;
+  links: number;
+}
+
+export interface InternalLinking {
+  total_internal_links: number;
+  urls_with_inlinks: number;
+  orphan_count: number;
+  orphans: OrphanPage[];
+  avg_depth: number | null;
+  max_depth: number;
+  unreachable_pages: number;
+  depth_distribution: DepthBucket[];
+  pagerank_top: RankedUrl[];
+  pagerank_bottom: RankedUrl[];
+  generic_anchors: AnchorAgg[];
+  broken_links: BrokenInternalLink[];
+  links_to_redirects: number;
+  links_to_404: number;
 }
 
 export interface SeoAuditProgress {

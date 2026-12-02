@@ -51,6 +51,10 @@ pub struct SeoIssueCount {
     pub category: String,
     pub severity: String,
     pub occurrences: u32,
+    /// Impact score (T28): occurrences × severity weight (error 3, warning
+    /// 2, info 1). The overview orders top issues by this score.
+    #[serde(default)]
+    pub impact_score: u32,
     pub message: String,
     pub guidance: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,4 +93,13 @@ pub struct HealthScore {
 pub struct HealthPoint {
     pub snapshot_time: String,
     pub score: Option<f64>,
+}
+
+/// Worst audited page for the PDF report (T29): lowest SEO score first,
+/// with the count of error-severity failed checks on the page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorstPage {
+    pub url: String,
+    pub score: f64,
+    pub errors: u32,
 }

@@ -12,7 +12,13 @@
 # y no existe upgrade seguro. Las alternativas (jiff/time) exigirían migrar
 # el código propio y las dependencias transitivas (cron, rmcp, schemars).
 # Se ignora con conocimiento de causa; revisar si aparece una vía de migración.
-ignore = ["RUSTSEC-2026-0543"]
+# RUSTSEC-2026-0187: stack overflow en lopdf al parsear PDFs con objetos
+# anidados (DoS). Solo afecta a quien PARSEA PDFs no confiables. OpenCrawler
+# usa lopdf solo vía printpdf para GENERAR informes; nunca parsea PDFs ni
+# llama a Document::load* con entrada externa. printpdf 0.8.2 fija lopdf
+# 0.35.0 y el fix (0.42.0) exige un salto mayor de printpdf (0.13.0);
+# revisar cuando se toque el informe PDF.
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2026-0187"]
 
 [licenses]
 # Licencias presentes en el árbol de dependencias (ver `cargo deny list`):

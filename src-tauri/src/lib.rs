@@ -217,6 +217,7 @@ pub fn run() {
             crate::commands::get_project_keywords,
             crate::commands::get_project_keywords_page,
             crate::commands::get_link_analysis,
+            crate::commands::get_internal_linking,
             crate::commands::get_project_has_links,
             crate::commands::get_orphan_pages_page,
             crate::commands::get_dead_end_pages_page,
@@ -261,6 +262,7 @@ pub fn run() {
             // export
             crate::commands::export_full,
             crate::commands::export_sitemap,
+            crate::commands::export_report_pdf,
             // transfer
             crate::transfer::commands::export_package,
             crate::transfer::commands::import_package,

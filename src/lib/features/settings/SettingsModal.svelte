@@ -55,6 +55,10 @@
   let saving = $state(false);
   let cleaningOrphans = $state(false);
   let cleanupResult = $state<string | null>(null);
+  let agencyName = $state('');
+  let agencyColor = $state('#2563eb');
+  let agencyLogo = $state('');
+  let agencyLogoRemove = $state(false);
 
   async function runCleanupOrphans() {
     cleaningOrphans = true;
@@ -76,6 +80,23 @@
   let updaterVersion: string | null = $state(null);
   let updaterError: string | null = $state(null);
   let updaterProgress = $state(0);
+
+  function onAgencyLogoFile(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 200 * 1024) {
+      toast.error(m['settings.brand_logo_too_big']());
+      input.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      agencyLogo = String(reader.result ?? '');
+      agencyLogoRemove = false;
+    };
+    reader.readAsDataURL(file);
+  }
 
   $effect(() => {
     if (open) loadSettings();
@@ -102,6 +123,10 @@
       aiRemoveKey = false;
       if (settings.ai_base_url) aiBaseUrl = settings.ai_base_url;
       if (settings.ai_model) aiModel = settings.ai_model;
+      if (settings.agency_name) agencyName = settings.agency_name;
+      if (settings.agency_color) agencyColor = settings.agency_color;
+      if (settings.agency_logo) agencyLogo = settings.agency_logo;
+      agencyLogoRemove = false;
       telegramTokenSet = settings.telegram_bot_token_set === 'true';
       telegramRemoveToken = false;
       telegramChatIdSet = settings.telegram_chat_id_set === 'true';
@@ -129,7 +154,11 @@
         ai_enabled: aiEnabled.toString(),
         ai_base_url: aiBaseUrl,
         ai_model: aiModel,
+        agency_name: agencyName,
+        agency_color: agencyColor,
       };
+      if (agencyLogo) settings.agency_logo = agencyLogo;
+      else if (agencyLogoRemove) settings.agency_logo = '';
       if (pagespeedApiKey) settings.pagespeed_api_key = pagespeedApiKey;
       else if (pagespeedRemoveKey) settings.pagespeed_api_key = '';
       if (aiApiKey) settings.ai_api_key = aiApiKey;
@@ -551,6 +580,46 @@
         >
           {m['settings.sponsors_paypal']()}
         </a>
+      </div>
+    </div>
+
+    <Separator />
+
+    <h3 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+      {m['settings.brand_title']()}
+    </h3>
+    <div class="flex flex-col gap-2">
+      <p class="text-sm text-muted-foreground">{m['settings.brand_text']()}</p>
+      <div class="grid gap-2">
+        <Label for="agency-name">{m['settings.brand_name']()}</Label>
+        <Input id="agency-name" bind:value={agencyName} />
+      </div>
+      <div class="grid gap-2">
+        <Label for="agency-logo">{m['settings.brand_logo']()}</Label>
+        <input
+          id="agency-logo"
+          type="file"
+          accept="image/png,image/jpeg"
+          onchange={onAgencyLogoFile}
+        />
+        {#if agencyLogo}
+          <div class="flex items-center gap-2">
+            <img src={agencyLogo} alt="" class="h-10 max-w-40 object-contain" />
+            <Button
+              variant="outline"
+              onclick={() => {
+                agencyLogo = '';
+                agencyLogoRemove = true;
+              }}
+            >
+              {m['settings.brand_logo_remove']()}
+            </Button>
+          </div>
+        {/if}
+      </div>
+      <div class="grid gap-2">
+        <Label for="agency-color">{m['settings.brand_color']()}</Label>
+        <input id="agency-color" type="color" bind:value={agencyColor} />
       </div>
     </div>
 

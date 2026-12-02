@@ -2295,4 +2295,101 @@ mod tests {
         assert_eq!(health.clean_pages, 0);
         assert!(health.history.is_empty());
     }
+
+    #[test]
+    fn test_top_issues_ordered_by_impact_not_occurrences() {
+        let repo = test_repo();
+        // An error on 2 pages (impact 6) must rank below a warning on 5
+        // pages (impact 10) and above an error on 1 page (impact 3).
+        let mut pages = Vec::new();
+        for (i, url) in ["a", "b", "c", "d", "e"].iter().enumerate() {
+            let mut p = page(
+                &format!("pg{}", i + 1),
+                &format!("https://x.com/{url}"),
+                Some("T"),
+                200,
+                true,
+            );
+            p.seo_score = Some(80.0);
+            pages.push(p);
+        }
+        repo.save_results_batch(&pages).unwrap();
+        repo.conn
+            .execute_batch(
+                "INSERT INTO seo_check_issues (page_id, project_id, category, severity, check_id, message, guidance)
+                 VALUES ('pg1', 'p1', 'meta', 'error', 'missing_title', 'm', 'g'),
+                        ('pg2', 'p1', 'meta', 'error', 'missing_title', 'm', 'g'),
+                        ('pg1', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg2', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg3', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg4', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg5', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg3', 'p1', 'meta', 'error', 'missing_h1', 'm', 'g');",
+            )
+            .unwrap();
+
+        let overview = repo.get_seo_overview("p1").unwrap();
+        assert_eq!(overview.top_issues.len(), 3);
+        assert_eq!(overview.top_issues[0].id, "img_no_alt");
+        assert_eq!(overview.top_issues[0].occurrences, 5);
+        assert_eq!(overview.top_issues[0].impact_score, 10);
+        assert_eq!(overview.top_issues[1].id, "missing_title");
+        assert_eq!(overview.top_issues[1].occurrences, 2);
+        assert_eq!(overview.top_issues[1].impact_score, 6);
+        assert_eq!(overview.top_issues[2].id, "missing_h1");
+        assert_eq!(overview.top_issues[2].occurrences, 1);
+        assert_eq!(overview.top_issues[2].impact_score, 3);
+    }
+
+    #[test]
+    fn test_get_worst_pages_orders_by_score_asc_with_error_counts() {
+        let repo = test_repo();
+        // Scores 40 / 60 / 90; one page unaudited (no score) must be excluded.
+        let mut pages = Vec::new();
+        for (i, (url, score)) in [
+            ("a", Some(40.0)),
+            ("b", Some(90.0)),
+            ("c", Some(60.0)),
+            ("d", None),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut p = page(
+                &format!("pg{}", i + 1),
+                &format!("https://x.com/{url}"),
+                Some("T"),
+                200,
+                true,
+            );
+            p.seo_score = *score;
+            pages.push(p);
+        }
+        repo.save_results_batch(&pages).unwrap();
+        repo.conn
+            .execute_batch(
+                "INSERT INTO seo_check_issues (page_id, project_id, category, severity, check_id, message, guidance)
+                 VALUES ('pg1', 'p1', 'meta', 'error', 'missing_title', 'm', 'g'),
+                        ('pg1', 'p1', 'technical', 'error', 'https_used', 'm', 'g'),
+                        ('pg3', 'p1', 'meta', 'error', 'missing_title', 'm', 'g'),
+                        ('pg2', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g');",
+            )
+            .unwrap();
+
+        let worst = repo.get_worst_pages("p1", 10).unwrap();
+        assert_eq!(worst.len(), 3);
+        assert_eq!(worst[0].url, "https://x.com/a");
+        assert_eq!(worst[0].score, 40.0);
+        assert_eq!(worst[0].errors, 2);
+        assert_eq!(worst[1].url, "https://x.com/c");
+        assert_eq!(worst[1].score, 60.0);
+        assert_eq!(worst[1].errors, 1);
+        assert_eq!(worst[2].url, "https://x.com/b");
+        assert_eq!(worst[2].score, 90.0);
+        assert_eq!(worst[2].errors, 0);
+
+        let limited = repo.get_worst_pages("p1", 2).unwrap();
+        assert_eq!(limited.len(), 2);
+        assert_eq!(limited[1].url, "https://x.com/c");
+    }
 }

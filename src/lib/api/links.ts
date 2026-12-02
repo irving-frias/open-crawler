@@ -1,8 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { AnchorAgg, DomainAgg, LinkAnalysis } from './types';
+import type { AnchorAgg, DomainAgg, InternalLinking, LinkAnalysis } from './types';
 
 export function getLinkAnalysis(projectId: string): Promise<LinkAnalysis> {
   return invoke<LinkAnalysis>('get_link_analysis', { projectId });
+}
+
+export function getInternalLinking(projectId: string): Promise<InternalLinking> {
+  return invoke<InternalLinking>('get_internal_linking', { projectId });
 }
 
 export function getProjectHasLinks(projectId: string): Promise<boolean> {

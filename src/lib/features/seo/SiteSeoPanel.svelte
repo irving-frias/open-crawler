@@ -1,6 +1,6 @@
 <script lang="ts">
   import { listen } from '@tauri-apps/api/event';
-  import { RefreshCw, Loader2, Globe, Square, ChevronDown, Copy } from '@lucide/svelte';
+  import { RefreshCw, Loader2, Globe, Square, ChevronDown, Copy, FileText } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import {
     getSeoOverview,
@@ -15,6 +15,7 @@
   import { cn } from '#lib/utils.js';
   import SeverityBadge from '#lib/components/SeverityBadge.svelte';
   import SeoScoreRing from '#lib/features/seo/SeoScoreRing.svelte';
+  import ReportDialog from '#lib/features/seo/ReportDialog.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -34,6 +35,7 @@
 
   let rerunning = $state(false);
   let rerunProgress = $state<SeoAuditProgress | null>(null);
+  let reportOpen = $state(false);
   let progressUnlisten: (() => void) | null = null;
 
   const CATEGORY_LABELS: Record<string, () => string> = {
@@ -274,20 +276,26 @@
           <Globe class="size-4" />
           <CardTitle>{m['seo.site.title']()}</CardTitle>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          class="gap-1.5"
-          onclick={onReauditAll}
-          disabled={rerunning}
-        >
-          {#if rerunning}
-            <Loader2 class="size-3.5 animate-spin" />
-          {:else}
-            <RefreshCw class="size-3.5" />
-          {/if}
-          {m['seo.site.rerun_all']()}
-        </Button>
+        <div class="flex items-center gap-2">
+          <Button variant="outline" size="sm" class="gap-1.5" onclick={() => (reportOpen = true)}>
+            <FileText class="size-3.5" />
+            {m['report.open']()}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            class="gap-1.5"
+            onclick={onReauditAll}
+            disabled={rerunning}
+          >
+            {#if rerunning}
+              <Loader2 class="size-3.5 animate-spin" />
+            {:else}
+              <RefreshCw class="size-3.5" />
+            {/if}
+            {m['seo.site.rerun_all']()}
+          </Button>
+        </div>
       </CardHeader>
       <CardContent>
         <div class="seo-concepts">
@@ -448,6 +456,7 @@
           {#if overview.top_issues.length > 0}
             <div class="seo-site-section">
               <h4 class="seo-site-title">{m['seo.site.top_issues']()}</h4>
+              <p class="seo-site-order-note">{m['seo.site.ordered_by_impact']()}</p>
               {#if visibleIssues.length === 0}
                 <p class="seo-site-empty">
                   {m['seo.site.no_issues_in_category']({
@@ -473,6 +482,9 @@
                     {@const open = expandedIssues.has(issue.id)}
                     <div class="seo-site-issue">
                       <SeverityBadge severity={issue.severity} count={issue.occurrences} />
+                      <span class="seo-site-impact" title={m['seo.site.ordered_by_impact']()}>
+                        {m['seo.site.impact']({ score: issue.impact_score })}
+                      </span>
                       <div class="seo-site-issue-body">
                         <span class="seo-site-issue-message">
                           {localized.message}
@@ -567,6 +579,8 @@
       </CardContent>
     </Card>
   </div>
+
+  <ReportDialog bind:open={reportOpen} {projectId} />
 {/if}
 
 <style>
@@ -793,6 +807,25 @@
     font-weight: 600;
     color: var(--text);
     margin: 0 0 10px;
+  }
+
+  .seo-site-order-note {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    margin: -6px 0 10px;
+  }
+
+  .seo-site-impact {
+    flex-shrink: 0;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--bg-card);
+    border-radius: 999px;
+    padding: 2px 8px;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .seo-site-cats {

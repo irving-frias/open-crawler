@@ -5,7 +5,7 @@ use tokio::sync::RwLock;
 
 use crate::error::AppError;
 use crate::features::with_repo;
-use crate::models::{AnchorAgg, DomainAgg, LinkAnalysis};
+use crate::models::{AnchorAgg, DomainAgg, InternalLinking, LinkAnalysis};
 use crate::AppState;
 
 #[tauri::command]
@@ -14,6 +14,16 @@ pub async fn get_link_analysis(
     project_id: String,
 ) -> Result<LinkAnalysis, AppError> {
     with_repo(&state, move |repo| repo.get_link_analysis(&project_id)).await
+}
+
+/// Internal-linking view (T30): PageRank, BFS depth, orphans and broken
+/// internal targets for the project.
+#[tauri::command]
+pub async fn get_internal_linking(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+) -> Result<InternalLinking, AppError> {
+    with_repo(&state, move |repo| repo.get_internal_linking(&project_id)).await
 }
 
 #[tauri::command]

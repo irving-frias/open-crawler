@@ -8,6 +8,7 @@ pub mod links;
 pub mod maintenance;
 pub mod pagespeed;
 pub mod projects;
+pub mod report;
 pub mod results;
 pub mod schedule;
 pub mod seo;

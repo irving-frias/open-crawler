@@ -5,7 +5,7 @@ use tracing::info;
 
 use crate::error::AppError;
 use crate::models::{
-    GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview,
+    GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview, WorstPage,
 };
 use crate::seo::SeoAuditResult;
 
@@ -400,12 +400,16 @@ impl<'a> CrawlRepo<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         category_averages.sort_by(|a, b| a.category.cmp(&b.category));
 
-        // Most common failing checks, aggregated across pages.
+        // Most common failing checks, aggregated across pages, ordered by
+        // impact (T28): pages affected × severity weight (error 3, warning
+        // 2, info 1). Frequency counts on purpose — a warning on 5 pages
+        // outranks an error on 2. Ties break by occurrences.
         struct FailingCheck {
             category: String,
             severity: String,
             check_id: String,
             occurrences: i64,
+            impact_score: i64,
             message: String,
             guidance: String,
             evidence: Option<String>,
@@ -413,11 +417,12 @@ impl<'a> CrawlRepo<'a> {
 
         let mut issue_stmt = self.conn.prepare(
             "SELECT category, severity, check_id, COUNT(*),
+                    COUNT(*) * CASE severity WHEN 'error' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END,
                     MAX(message), MAX(guidance), MAX(evidence)
              FROM seo_check_issues
              WHERE project_id = ?1
              GROUP BY category, severity, check_id
-             ORDER BY COUNT(*) DESC
+             ORDER BY 5 DESC, 4 DESC
              LIMIT 15",
         )?;
         let top_checks: Vec<FailingCheck> = issue_stmt
@@ -427,9 +432,10 @@ impl<'a> CrawlRepo<'a> {
                     severity: row.get(1)?,
                     check_id: row.get(2)?,
                     occurrences: row.get(3)?,
-                    message: row.get(4)?,
-                    guidance: row.get(5)?,
-                    evidence: row.get(6)?,
+                    impact_score: row.get(4)?,
+                    message: row.get(5)?,
+                    guidance: row.get(6)?,
+                    evidence: row.get(7)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -461,6 +467,7 @@ impl<'a> CrawlRepo<'a> {
                 category: failing.category,
                 severity: failing.severity,
                 occurrences: failing.occurrences as u32,
+                impact_score: failing.impact_score as u32,
                 message: failing.message,
                 guidance: failing.guidance,
                 evidence: failing.evidence,
@@ -556,6 +563,35 @@ impl<'a> CrawlRepo<'a> {
             pages_with_warnings_only,
             history,
         })
+    }
+
+    /// Worst audited pages by SEO score (T29, PDF report): lowest score
+    /// first, with the error-severity failed-check count per page. Audited
+    /// pages only; unaudited pages (no score yet) are excluded.
+    pub fn get_worst_pages(
+        &self,
+        project_id: &str,
+        limit: u32,
+    ) -> Result<Vec<WorstPage>, AppError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.url, p.seo_score,
+                    (SELECT COUNT(*) FROM seo_check_issues i
+                     WHERE i.page_id = p.id AND i.severity = 'error')
+             FROM crawled_pages p
+             WHERE p.project_id = ?1 AND p.seo_score IS NOT NULL
+             ORDER BY p.seo_score ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![project_id, limit], |row| {
+                Ok(WorstPage {
+                    url: row.get(0)?,
+                    score: row.get(1)?,
+                    errors: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Groups pages that target the same topic (overlapping top keywords) into

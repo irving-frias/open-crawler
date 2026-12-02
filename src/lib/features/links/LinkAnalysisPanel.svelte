@@ -18,6 +18,7 @@
   } from '#lib/api/types.ts';
   import { localizeSeoCheck } from '#lib/seo-checks.ts';
   import { seoScoreColor } from '#lib/seo-ui.ts';
+  import InternalLinkingPanel from '#lib/features/links/InternalLinkingPanel.svelte';
   import { cn } from '#lib/utils.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -509,6 +510,7 @@
         {/if}
       </CardContent>
     </Card>
+    <InternalLinkingPanel {projectId} />
   </div>
 {/if}
 
@@ -527,6 +529,7 @@
   .links-panel {
     display: flex;
     flex-direction: column;
+    gap: 16px;
   }
 
   .links-subtitle {

@@ -17,7 +17,12 @@ pub use crawl_result::{
     ResultsFilter, RetryInfo, SiteTreeFullNode, SiteTreeNode, SiteTreeStreamNode, SnapshotStats,
     StatusBucket, UrlFieldDiff,
 };
-pub use link_analysis::{AnchorAgg, AnchorQuality, DomainAgg, LinkAnalysis};
+pub use link_analysis::{
+    AnchorAgg, AnchorQuality, BrokenInternalLink, DepthBucket, DomainAgg, InternalLinking,
+    LinkAnalysis, OrphanPage, RankedUrl,
+};
 pub use project::{CreateProjectRequest, Project, RenameProjectRequest};
 pub use schedule::{CreateScheduledJobRequest, ScheduledJob, UpdateScheduledJobRequest};
-pub use seo::{GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview};
+pub use seo::{
+    GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview, WorstPage,
+};

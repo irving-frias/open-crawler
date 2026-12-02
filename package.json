@@ -44,6 +44,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.12.6",
+    "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^4",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
