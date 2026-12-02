@@ -4,6 +4,7 @@
   import { setAppShell } from '#lib/app.svelte.ts';
   import { navigation } from '#lib/navigation.svelte.ts';
   import * as api from '#lib/api/index.ts';
+  import AppFrame from '#lib/components/layout/AppFrame.svelte';
   import AppHeader from '#lib/features/project/AppHeader.svelte';
   import ProjectLauncher from '#lib/features/project/ProjectLauncher.svelte';
   import DeleteProjectDialog from '#lib/features/project/DeleteProjectDialog.svelte';
@@ -161,172 +162,173 @@
     onDeleteProject={app.requestDelete}
   />
 {:else}
-  <div class="app-layout">
-    {#if !splashGone}
-      <Splash visible={splashVisible} />
-    {/if}
-    <AppHeader
-      projects={app.projects}
-      selectedProjectId={app.selectedProjectId}
-      bind:newProjectName={app.newProjectName}
-      onSelect={app.selectProject}
-      onCreate={app.createProject}
-      onOpenSettings={() => (app.settingsModalOpen = true)}
-      onOpenLauncher={projectId ? onBackToLauncher : undefined}
-      compact={!!projectId}
-      showSettings={!projectId}
-    />
+  <AppFrame>
+    {#snippet header()}
+      <AppHeader
+        projects={app.projects}
+        selectedProjectId={app.selectedProjectId}
+        bind:newProjectName={app.newProjectName}
+        onSelect={app.selectProject}
+        onCreate={app.createProject}
+        onOpenSettings={() => (app.settingsModalOpen = true)}
+        onOpenLauncher={projectId ? onBackToLauncher : undefined}
+        compact={!!projectId}
+        showSettings={!projectId}
+      />
+    {/snippet}
 
-    <!-- Main content -->
-    <main class="main-content">
-      {#if !app.initialized}
-        <div class="boot-state">
-          <Loader2 class="boot-spinner" />
-          <span>{m['app.loading']()}</span>
-        </div>
-      {:else if !app.selectedProjectId}
-        <div class="no-project">
-          <SearchX class="no-project-icon" />
-          <h2>{m['app.select_project']()}</h2>
-          <p>{m['app.select_project_hint']()}</p>
-        </div>
-      {:else}
-        <div class="project-header">
-          {#if app.renamingProjectId === app.selectedProjectId}
-            <Input
-              type="text"
-              bind:value={app.renamingName}
-              onkeydown={(e) => {
-                if (e.key === 'Enter') app.confirmRename();
-                if (e.key === 'Escape') app.cancelRename();
-              }}
-              onblur={app.confirmRename}
-              class="h-9 max-w-xs text-base"
-              placeholder={m['sidebar.new_project_placeholder']()}
-            />
-          {:else}
-            <h2 class="project-title">
-              {#if app.siteFavicon}
-                <img src={app.siteFavicon} alt="" class="site-favicon" />
-              {/if}
-              <span>{app.getSelectedProject()?.name}</span>
-            </h2>
-            <div class="project-actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                class="btn-project-action"
-                title={m['sidebar.rename']()}
-                aria-label={m['sidebar.rename']()}
-                onclick={() => {
-                  const p = app.getSelectedProject();
-                  if (p) app.startRename(p.id, p.name);
-                }}
-              >
-                <Pencil class="size-4" />
-                <span>{m['sidebar.rename']()}</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                class="btn-project-action hover:bg-destructive hover:text-white"
-                title={m['sidebar.delete']()}
-                aria-label={m['sidebar.delete']()}
-                onclick={() => app.requestDelete(app.selectedProjectId)}
-              >
-                <Trash2 class="size-4" />
-                <span>{m['sidebar.delete']()}</span>
-              </Button>
-            </div>
-          {/if}
-        </div>
-
-        {#if app.error}
-          <div class="error">{app.error}</div>
-        {/if}
-
-        <ResumeDialog
-          bind:open={app.showResumeDialog}
-          resumableInfo={app.resumableInfo}
-          elapsedLabel={app.formatDuration(app.resumableInfo?.elapsed_secs ?? 0)}
-          onFreshStart={() => {
-            app.showResumeDialog = false;
-            app.startCrawl(false);
-          }}
-          onResume={() => app.startCrawl(true)}
-        />
-
-        <CrawlControls
-          status={app.status}
-          resumableInfo={app.resumableInfo}
-          hasResults={app.results.items.length > 0}
-          exporting={app.exportProgress.running}
-          bind:seedUrl={app.seedUrl}
-          bind:listMode={app.listMode}
-          bind:urlList={app.urlList}
-          bind:maxDepth={app.maxDepth}
-          bind:maxCrawlTime={app.maxCrawlTime}
-          bind:proxyUrl={app.proxyUrl}
-          bind:proxyUser={app.proxyUser}
-          bind:proxyPass={app.proxyPass}
-          bind:cookies={app.cookies}
-          bind:siteUser={app.siteUser}
-          bind:sitePass={app.sitePass}
-          bind:respectRobots={app.respectRobots}
-          bind:checkSitemap={app.checkSitemap}
-          bind:checkSemantics={app.checkSemantics}
-          bind:renderJs={app.renderJs}
-          bind:renderWaitMs={app.renderWaitMs}
-          onStart={app.handleStartCrawl}
-          onStop={app.stopCrawl}
-          onRefresh={() => app.loadResults(app.currentPage)}
-          onExport={app.exportFull}
-          onTransfer={() => (app.transferDialogOpen = true)}
-        />
-
-        {#if app.status === 'running'}
-          <CrawlProgress
-            progress={app.progress}
-            streamedCount={app.streamedCount}
-            projectId={app.selectedProjectId ?? undefined}
-            onStop={app.stopCrawl}
-          />
-        {/if}
-
-        {#if app.sitemapInfo}
-          <div class="sitemap-info">{app.sitemapInfo}</div>
-        {/if}
-
-        {#if resultsActive}
-          <ResultsView
-            bind:activeTab={app.activeTab}
-            results={app.results}
-            resultsLoading={app.resultsLoading}
-            currentPage={app.currentPage}
-            pageSize={app.pageSize}
-            bind:pageSizeSelect={app.pageSizeSelect}
-            filters={app.activeFilters}
-            filterOptions={app.filterOptions}
-            debouncedSearch={app.debouncedSearch}
-            bind:expandedIssueUrl={app.expandedIssueUrl}
-            selectedProjectId={app.selectedProjectId}
-            projectName={app.getSelectedProject()?.name ?? ''}
-            onPageSizeChange={app.changePageSize}
-            onGoToPage={app.goToPage}
-            onOpenDetail={app.openDetail}
-            onSearch={app.onSearchInput}
-            onFilterChange={app.handleFilterChange}
-            onFilterIssueType={(t) => navigation.filterByIssueType(t)}
-            onClearFilter={() => navigation.clearIssueFilter()}
-          />
-        {/if}
+    {#snippet overlays()}
+      {#if !splashGone}
+        <Splash visible={splashVisible} />
       {/if}
-    </main>
-  </div>
+      {#if PageDetailPanel}
+        <PageDetailPanel bind:pageId={app.detailPageId} onClose={() => navigation.closeDetail()} />
+      {/if}
+    {/snippet}
 
-  {#if PageDetailPanel}
-    <PageDetailPanel bind:pageId={app.detailPageId} onClose={() => navigation.closeDetail()} />
-  {/if}
+    {#if !app.initialized}
+      <div class="boot-state">
+        <Loader2 class="boot-spinner" />
+        <span>{m['app.loading']()}</span>
+      </div>
+    {:else if !app.selectedProjectId}
+      <div class="no-project">
+        <SearchX class="no-project-icon" />
+        <h2>{m['app.select_project']()}</h2>
+        <p>{m['app.select_project_hint']()}</p>
+      </div>
+    {:else}
+      <div class="project-header">
+        {#if app.renamingProjectId === app.selectedProjectId}
+          <Input
+            type="text"
+            bind:value={app.renamingName}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') app.confirmRename();
+              if (e.key === 'Escape') app.cancelRename();
+            }}
+            onblur={app.confirmRename}
+            class="h-9 max-w-xs text-base"
+            placeholder={m['sidebar.new_project_placeholder']()}
+          />
+        {:else}
+          <h2 class="project-title">
+            {#if app.siteFavicon}
+              <img src={app.siteFavicon} alt="" class="site-favicon" />
+            {/if}
+            <span>{app.getSelectedProject()?.name}</span>
+          </h2>
+          <div class="project-actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              class="btn-project-action"
+              title={m['sidebar.rename']()}
+              aria-label={m['sidebar.rename']()}
+              onclick={() => {
+                const p = app.getSelectedProject();
+                if (p) app.startRename(p.id, p.name);
+              }}
+            >
+              <Pencil class="size-4" />
+              <span>{m['sidebar.rename']()}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="btn-project-action hover:bg-destructive hover:text-white"
+              title={m['sidebar.delete']()}
+              aria-label={m['sidebar.delete']()}
+              onclick={() => app.requestDelete(app.selectedProjectId)}
+            >
+              <Trash2 class="size-4" />
+              <span>{m['sidebar.delete']()}</span>
+            </Button>
+          </div>
+        {/if}
+      </div>
+
+      {#if app.error}
+        <div class="error">{app.error}</div>
+      {/if}
+
+      <ResumeDialog
+        bind:open={app.showResumeDialog}
+        resumableInfo={app.resumableInfo}
+        elapsedLabel={app.formatDuration(app.resumableInfo?.elapsed_secs ?? 0)}
+        onFreshStart={() => {
+          app.showResumeDialog = false;
+          app.startCrawl(false);
+        }}
+        onResume={() => app.startCrawl(true)}
+      />
+
+      <CrawlControls
+        status={app.status}
+        resumableInfo={app.resumableInfo}
+        hasResults={app.results.items.length > 0}
+        exporting={app.exportProgress.running}
+        bind:seedUrl={app.seedUrl}
+        bind:listMode={app.listMode}
+        bind:urlList={app.urlList}
+        bind:maxDepth={app.maxDepth}
+        bind:maxCrawlTime={app.maxCrawlTime}
+        bind:proxyUrl={app.proxyUrl}
+        bind:proxyUser={app.proxyUser}
+        bind:proxyPass={app.proxyPass}
+        bind:cookies={app.cookies}
+        bind:siteUser={app.siteUser}
+        bind:sitePass={app.sitePass}
+        bind:respectRobots={app.respectRobots}
+        bind:checkSitemap={app.checkSitemap}
+        bind:checkSemantics={app.checkSemantics}
+        bind:renderJs={app.renderJs}
+        bind:renderWaitMs={app.renderWaitMs}
+        onStart={app.handleStartCrawl}
+        onStop={app.stopCrawl}
+        onRefresh={() => app.loadResults(app.currentPage)}
+        onExport={app.exportFull}
+        onTransfer={() => (app.transferDialogOpen = true)}
+      />
+
+      {#if app.status === 'running'}
+        <CrawlProgress
+          progress={app.progress}
+          streamedCount={app.streamedCount}
+          projectId={app.selectedProjectId ?? undefined}
+          onStop={app.stopCrawl}
+        />
+      {/if}
+
+      {#if app.sitemapInfo}
+        <div class="sitemap-info">{app.sitemapInfo}</div>
+      {/if}
+
+      {#if resultsActive}
+        <ResultsView
+          bind:activeTab={app.activeTab}
+          results={app.results}
+          resultsLoading={app.resultsLoading}
+          currentPage={app.currentPage}
+          pageSize={app.pageSize}
+          bind:pageSizeSelect={app.pageSizeSelect}
+          filters={app.activeFilters}
+          filterOptions={app.filterOptions}
+          debouncedSearch={app.debouncedSearch}
+          bind:expandedIssueUrl={app.expandedIssueUrl}
+          selectedProjectId={app.selectedProjectId}
+          projectName={app.getSelectedProject()?.name ?? ''}
+          onPageSizeChange={app.changePageSize}
+          onGoToPage={app.goToPage}
+          onOpenDetail={app.openDetail}
+          onSearch={app.onSearchInput}
+          onFilterChange={app.handleFilterChange}
+          onFilterIssueType={(t) => navigation.filterByIssueType(t)}
+          onClearFilter={() => navigation.clearIssueFilter()}
+        />
+      {/if}
+    {/if}
+  </AppFrame>
 {/if}
 
 {#if SettingsModal}
@@ -348,22 +350,6 @@
 />
 
 <style>
-  .app-layout {
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-    height: 100dvh;
-    overflow: hidden;
-  }
-
-  .main-content {
-    flex: 1;
-    overflow-y: auto;
-    padding: var(--space-md);
-    padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom));
-    overscroll-behavior: contain;
-  }
-
   .no-project {
     flex: 1;
     display: flex;
@@ -448,32 +434,5 @@
     padding: 10px 16px;
     border-radius: var(--radius-lg);
     font-size: 0.9rem;
-  }
-
-  @media (max-width: 767px) {
-    .main-content {
-      padding: var(--space-md);
-      padding-bottom: calc(var(--space-md) + env(safe-area-inset-bottom));
-    }
-  }
-
-  @media (min-width: 768px) {
-    .main-content {
-      padding: var(--space-lg);
-    }
-  }
-
-  @media (min-width: 1024px) {
-    .main-content {
-      padding: var(--space-lg);
-      padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom));
-    }
-  }
-
-  @media (min-width: 1440px) {
-    .main-content {
-      padding: var(--space-lg) var(--space-xl);
-      padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom));
-    }
   }
 </style>

@@ -243,5 +243,10 @@ H5 problemas/responsive → H6 a11y/docs.
     módulos virtuales que vitest en node no resuelve).
   - Gate completo en verde: `bun run test` (39), `bun run check` (0/0),
     `bun run lint`, `bun run format:check`, `bun run build`.
+- UI-010 completada: `src/lib/components/layout/AppFrame.svelte` con snippets
+  `header` / `sidebar` / `overlays` + `children` y `collapsed` para el rail.
+  `+page.svelte` compone con `AppFrame` (launcher sigue sin montarlo); estilos
+  de layout movidos al componente. Sin sidebar el resultado visual es idéntico.
+  `PageDetailPanel` y `Splash` pasan al snippet `overlays` (siguen lazy).
 
 <!-- Añadir nuevas entradas al final con fecha y resumen de lo hecho/pendiente. -->
