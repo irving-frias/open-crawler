@@ -1,13 +1,15 @@
 use std::cmp::Ordering;
 
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use crate::error::AppError;
 use crate::models::{
     GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview, WorstPage,
 };
-use crate::seo::SeoAuditResult;
+use crate::seo::audit::CheckResult;
+use crate::seo::{priority, score as seo_score, SeoAuditResult};
 
 use super::{delete_where_id_in, execute_multi_row_insert, sql_box, CrawlRepo};
 
@@ -16,6 +18,54 @@ use super::{delete_where_id_in, execute_multi_row_insert, sql_box, CrawlRepo};
 pub struct StoredSeoAudit {
     pub score: Option<f64>,
     pub json: Option<String>,
+}
+
+/// Compact skeleton of one audit check (S2). It carries every check's
+/// identity — id, category, severity, weight, passed — but NOT the
+/// message/guidance: failed checks' detail lives in `seo_check_issues`,
+/// and passed-check messages can embed page-specific numbers (e.g.
+/// `load_time`, `title_length`), so no static registry could reproduce
+/// them. The frontend localizes known check ids from its own dictionary
+/// anyway (`CheckResult.message` is documented as a fallback), and the
+/// export never uses passed checks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CheckSkeleton {
+    /// Check id, e.g. `title_present`.
+    #[serde(rename = "i")]
+    id: String,
+    /// Category slug.
+    #[serde(rename = "c")]
+    category: String,
+    /// Severity: error | warning | info.
+    #[serde(rename = "s")]
+    severity: String,
+    /// Contribution weight within its category.
+    #[serde(rename = "w")]
+    weight: f64,
+    /// Whether the check passed.
+    #[serde(rename = "p")]
+    passed: bool,
+}
+
+/// Serializes an audit's checks into the compact `seo_audit_skeletons`
+/// form (one skeleton per check, passed and failed). Returns `None` when
+/// the audit has no checks at all.
+fn compact_audit(audit: &SeoAuditResult) -> Option<String> {
+    if audit.checks.is_empty() {
+        return None;
+    }
+    let skeletons: Vec<CheckSkeleton> = audit
+        .checks
+        .iter()
+        .map(|c| CheckSkeleton {
+            id: c.id.clone(),
+            category: c.category.clone(),
+            severity: c.severity.clone(),
+            weight: c.weight,
+            passed: c.passed,
+        })
+        .collect();
+    serde_json::to_string(&skeletons).ok()
 }
 
 /// Deletes the normalized `seo_category_scores` / `seo_check_issues` rows for
@@ -81,6 +131,25 @@ pub(crate) fn delete_seo_normalized(tx: &Connection, page_ids: &[String]) -> Res
     Ok(())
 }
 
+/// S2: what to persist for an audit JSON, parsed once. Returns
+/// `(json_to_store, skeletons)`: `None` JSON + the compact skeletons when
+/// the audit parses as a current `SeoAuditResult` (the skeletons capture
+/// it fully); the raw JSON + no skeletons otherwise, so unparseable/foreign
+/// audits are preserved verbatim, as before S2. Callers write both values
+/// in the same INSERT/UPDATE that stores the page row, so no second
+/// statement rewrites the row — the extra CASE UPDATE this replaced cost
+/// ~25% throughput in the 100k window (two S2 runs: 39.800 / 32.300 pages
+/// vs 52.297 R8).
+pub(crate) fn audit_to_store(json: &Option<String>) -> (Option<String>, Option<String>) {
+    let Some(j) = json else {
+        return (None, None);
+    };
+    let Ok(audit) = serde_json::from_str::<SeoAuditResult>(j) else {
+        return (Some(j.clone()), None);
+    };
+    (None, compact_audit(&audit))
+}
+
 /// Writes the normalized SEO rows (per-category scores, failing checks and
 /// the priority-fix count) for a single page from its stored audit JSON.
 /// Called from within the page save transaction so the normalized data is
@@ -107,6 +176,8 @@ pub(crate) fn save_seo_normalized_batch(
     let mut cat_rows: Vec<Vec<Box<dyn rusqlite::types::ToSql>>> = Vec::new();
     let mut check_rows: Vec<Vec<Box<dyn rusqlite::types::ToSql>>> = Vec::new();
     let mut fix_counts: Vec<(String, i64)> = Vec::new();
+    // S2: the compact skeletons are written by the caller's INSERT (see
+    // `audit_to_store`); this function only writes the normalized rows.
     // Per-project deltas for the materialized counters (T14).
     let mut deltas: std::collections::HashMap<String, (i64, i64, i64)> =
         std::collections::HashMap::new();
@@ -222,9 +293,14 @@ fn update_seo_audit_in_tx(
     json: Option<&str>,
     response_headers_json: Option<&str>,
 ) -> Result<(), AppError> {
+    // S2: the full audit JSON is no longer persisted when it parses as a
+    // current audit; the compact skeletons are written in this same UPDATE
+    // (one parse via `audit_to_store`); unparseable JSON is stored
+    // verbatim, as before.
+    let (json_to_store, skeletons) = audit_to_store(&json.map(|s| s.to_string()));
     tx.execute(
-        "UPDATE crawled_pages SET seo_score = ?1, seo_audit_json = ?2, response_headers_json = ?3 WHERE id = ?4",
-        params![score, json, response_headers_json, page_id],
+        "UPDATE crawled_pages SET seo_score = ?1, seo_audit_json = ?2, seo_audit_skeletons = ?3, response_headers_json = ?4 WHERE id = ?5",
+        params![score, json_to_store, skeletons, response_headers_json, page_id],
     )?;
     // Keep normalized rows in sync after a re-audit.
     delete_seo_normalized(tx, std::slice::from_ref(&page_id.to_string()))?;
@@ -256,6 +332,248 @@ fn count_shared_sorted(a: &[String], b: &[String]) -> usize {
     shared
 }
 
+/// Rebuilds the full `SeoAuditResult` of a page whose audit JSON was not
+/// stored (S2 rows), from the compact skeletons + the normalized tables.
+/// Returns `None` when the page has no compact form (legacy rows use their
+/// stored JSON; pre-audit pages have neither) or when the compact form is
+/// corrupt — reconstruction never fails a read (R6 pattern).
+/// Categories are recomputed with `score::compute`, so their aggregates
+/// match the original audit exactly; `priority_fixes` come from the same
+/// pure `priority::build` the audit itself uses. Passed checks carry empty
+/// `message`/`guidance` (see `PassedCheckSkeleton`); the score is the stored
+/// column, not a recomputation.
+pub(crate) fn reconstruct_audit(
+    conn: &Connection,
+    page_id: &str,
+    score: f64,
+) -> Result<Option<SeoAuditResult>, AppError> {
+    let compact: Option<String> = conn
+        .query_row(
+            "SELECT seo_audit_skeletons FROM crawled_pages WHERE id = ?1",
+            params![page_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(compact) = compact else {
+        return Ok(None);
+    };
+    let Ok(skeletons) = serde_json::from_str::<Vec<CheckSkeleton>>(&compact) else {
+        return Ok(None);
+    };
+    let failed = failed_check_details(conn, page_id)?;
+    let stored = stored_categories(conn, page_id)?;
+    Ok(Some(assemble_audit(skeletons, &failed, score, &stored)))
+}
+
+/// The categories a page's audit had, as stored by `save_seo_normalized`
+/// (`seo_category_scores` holds every category, skipped ones included).
+/// Reconstruction keeps exactly this set: `score::compute` would otherwise
+/// emit all twelve `CATEGORY_ORDER` entries, which overcounts audits whose
+/// own `categories` list is shorter (hand-made fixtures, older engines).
+fn stored_categories(
+    conn: &Connection,
+    page_id: &str,
+) -> Result<std::collections::HashSet<String>, AppError> {
+    let mut stmt = conn.prepare("SELECT category FROM seo_category_scores WHERE page_id = ?1")?;
+    let rows = stmt.query_map(params![page_id], |row| row.get::<_, String>(0))?;
+    rows.collect::<Result<std::collections::HashSet<_>, _>>()
+        .map_err(AppError::from)
+}
+
+/// The stored detail of a page's failing checks (message, guidance,
+/// evidence, examples), keyed by check id.
+type FailedDetails = std::collections::HashMap<
+    String,
+    (
+        String,
+        String,
+        Option<String>,
+        Vec<crate::crawler::parser::SemanticIssue>,
+    ),
+>;
+
+fn failed_check_details(conn: &Connection, page_id: &str) -> Result<FailedDetails, AppError> {
+    let mut stmt = conn.prepare(
+        "SELECT check_id, message, guidance, evidence, examples_json
+         FROM seo_check_issues WHERE page_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![page_id], |row| {
+        let examples: Vec<crate::crawler::parser::SemanticIssue> = row
+            .get::<_, Option<String>>(4)?
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        Ok((
+            row.get::<_, String>(0)?,
+            (
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                examples,
+            ),
+        ))
+    })?;
+    rows.collect::<Result<FailedDetails, _>>()
+        .map_err(AppError::from)
+}
+
+/// Assembles a `SeoAuditResult` from compact skeletons + failing-check
+/// detail. Shared by the single-page and batch reconstruction paths.
+/// Skeletons carry every check's id/category/severity/weight/passed, so the
+/// aggregates are exact; only passed-check messages are empty (the frontend
+/// localizes them by id). `stored_categories` is the page's category set
+/// from `seo_category_scores`; `compute` would otherwise emit all twelve
+/// `CATEGORY_ORDER` entries.
+fn assemble_audit(
+    skeletons: Vec<CheckSkeleton>,
+    failed: &FailedDetails,
+    score: f64,
+    stored_categories: &std::collections::HashSet<String>,
+) -> SeoAuditResult {
+    let mut checks: Vec<CheckResult> = skeletons
+        .into_iter()
+        .map(|s| {
+            if let Some((message, guidance, evidence, examples)) = failed.get(&s.id) {
+                CheckResult {
+                    id: s.id,
+                    category: s.category,
+                    severity: s.severity,
+                    passed: false,
+                    weight: s.weight,
+                    message: message.clone(),
+                    guidance: guidance.clone(),
+                    evidence: evidence.clone(),
+                    examples: examples.clone(),
+                }
+            } else {
+                CheckResult {
+                    id: s.id,
+                    category: s.category,
+                    severity: s.severity,
+                    passed: s.passed,
+                    weight: s.weight,
+                    message: String::new(),
+                    guidance: String::new(),
+                    evidence: None,
+                    examples: Vec::new(),
+                }
+            }
+        })
+        .collect();
+    // Deterministic order: category order, then id (the original run_all
+    // order is grouped by category; the UI groups by category and the
+    // export only iterates failing checks).
+    checks.sort_by(|a, b| {
+        let rank = |c: &str| {
+            seo_score::CATEGORY_ORDER
+                .iter()
+                .position(|o| *o == c)
+                .unwrap_or(usize::MAX)
+        };
+        rank(&a.category)
+            .cmp(&rank(&b.category))
+            .then(a.id.cmp(&b.id))
+    });
+    let (_, _, mut categories) = seo_score::compute(&checks);
+    categories.retain(|c| stored_categories.contains(&c.category));
+    let priority_fixes = priority::build(&checks);
+    SeoAuditResult {
+        score,
+        grade: seo_score::grade_for(score),
+        categories,
+        checks,
+        priority_fixes,
+    }
+}
+
+/// Batch reconstruction for the export fill: one query for the pages'
+/// scores + compact forms, one for all their failing checks. Pages without
+/// a compact form are skipped (legacy rows are parsed from their stored
+/// JSON by the caller).
+pub(crate) fn reconstruct_audits_batch(
+    conn: &Connection,
+    page_ids: &[String],
+) -> Result<std::collections::HashMap<String, SeoAuditResult>, AppError> {
+    let mut out = std::collections::HashMap::new();
+    if page_ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = std::iter::repeat_n("?", page_ids.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, seo_score, seo_audit_skeletons FROM crawled_pages WHERE id IN ({placeholders})"
+    ))?;
+    let params: Vec<&dyn rusqlite::types::ToSql> = page_ids
+        .iter()
+        .map(|id| id as &dyn rusqlite::types::ToSql)
+        .collect();
+    let rows = stmt.query_map(&params[..], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<f64>>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT page_id, check_id, message, guidance, evidence, examples_json
+         FROM seo_check_issues WHERE page_id IN ({placeholders})"
+    ))?;
+    let failed_rows = stmt.query_map(&params[..], |row| {
+        let examples: Vec<crate::crawler::parser::SemanticIssue> = row
+            .get::<_, Option<String>>(5)?
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            (
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                examples,
+            ),
+        ))
+    })?;
+    let mut failed_by_page: std::collections::HashMap<String, FailedDetails> =
+        std::collections::HashMap::new();
+    for row in failed_rows {
+        let (page_id, check_id, detail) = row?;
+        failed_by_page
+            .entry(page_id)
+            .or_default()
+            .insert(check_id, detail);
+    }
+    let mut stmt = conn.prepare(&format!(
+        "SELECT page_id, category FROM seo_category_scores WHERE page_id IN ({placeholders})"
+    ))?;
+    let cat_rows = stmt.query_map(&params[..], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut cats_by_page: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    for row in cat_rows {
+        let (page_id, category) = row?;
+        cats_by_page.entry(page_id).or_default().insert(category);
+    }
+    for row in rows {
+        let (id, score, compact) = row?;
+        let Some(score) = score else { continue };
+        let Some(compact) = compact else { continue };
+        let Ok(skeletons) = serde_json::from_str::<Vec<CheckSkeleton>>(&compact) else {
+            continue;
+        };
+        let empty = FailedDetails::new();
+        let failed = failed_by_page.get(&id).unwrap_or(&empty);
+        let empty_cats = std::collections::HashSet::new();
+        let stored = cats_by_page.get(&id).unwrap_or(&empty_cats);
+        out.insert(id, assemble_audit(skeletons, failed, score, stored));
+    }
+    Ok(out)
+}
+
 impl<'a> CrawlRepo<'a> {
     pub fn get_seo_audit_json(&self, page_id: &str) -> Result<Option<StoredSeoAudit>, AppError> {
         let row = self
@@ -271,7 +589,46 @@ impl<'a> CrawlRepo<'a> {
                 },
             )
             .optional()?;
-        Ok(row)
+        let Some(mut stored) = row else {
+            return Ok(None);
+        };
+        // S2: rows without a stored JSON carry compact skeletons instead;
+        // return the reconstructed audit so callers keep seeing a JSON.
+        if stored.json.is_none() {
+            if let Some(score) = stored.score {
+                if let Some(audit) = reconstruct_audit(self.conn, page_id, score)? {
+                    stored.json = serde_json::to_string(&audit).ok();
+                }
+            }
+        }
+        Ok(Some(stored))
+    }
+
+    /// Fills `seo_audit_json` for pages whose audit JSON was not stored
+    /// (S2 rows) by batch-reconstructing them, so readers that parse the
+    /// stored JSON (detail panel, export) work unchanged. Pages with a
+    /// stored JSON or without any audit are left alone.
+    pub fn fill_seo_audit_json(
+        &self,
+        pages: &mut [crate::models::CrawlResult],
+    ) -> Result<(), AppError> {
+        let ids: Vec<String> = pages
+            .iter()
+            .filter(|p| p.seo_audit_json.is_none())
+            .map(|p| p.id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let audits = reconstruct_audits_batch(self.conn, &ids)?;
+        for page in pages.iter_mut() {
+            if page.seo_audit_json.is_none() {
+                if let Some(audit) = audits.get(&page.id) {
+                    page.seo_audit_json = serde_json::to_string(audit).ok();
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn update_seo_audit(

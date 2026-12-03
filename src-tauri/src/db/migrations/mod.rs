@@ -63,6 +63,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("022_snapshot_retention.sql"),
     ),
     ("023_crux_cache", include_str!("023_crux_cache.sql")),
+    (
+        "024_seo_audit_skeletons",
+        include_str!("024_seo_audit_skeletons.sql"),
+    ),
 ];
 
 pub fn run(conn: &Connection) -> Result<(), AppError> {

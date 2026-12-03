@@ -1712,31 +1712,15 @@ mod tests {
         p4.seo_audit_json = Some("{not json".to_string());
         repo.save_results_batch(&[p1, p2, p3, p4]).unwrap();
 
-        // The pre-1.3 query, run verbatim against the same data.
-        let legacy: i64 = repo
-            .conn
-            .query_row(
-                "SELECT
-                    (SELECT COUNT(*) FROM crawled_pages p, json_each(p.seo_audit_json, '$.categories') c
-                     WHERE p.project_id = ?1 AND p.seo_audit_json IS NOT NULL AND json_valid(p.seo_audit_json))
-                  + (SELECT COUNT(*) FROM crawled_pages p, json_each(p.seo_audit_json, '$.checks') c
-                     WHERE p.project_id = ?1 AND p.seo_audit_json IS NOT NULL AND json_valid(p.seo_audit_json)
-                       AND json_extract(c.value, '$.passed') = 0)
-                  + (SELECT COUNT(*) FROM crawled_pages p, json_each(p.seo_audit_json, '$.priority_fixes') c
-                     WHERE p.project_id = ?1 AND p.seo_audit_json IS NOT NULL AND json_valid(p.seo_audit_json))",
-                rusqlite::params!["p1"],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            legacy, 7,
-            "legacy count: 3 categories + 2 failing checks + 2 fixes"
-        );
-
+        // S2: the full JSON is no longer stored, so the pre-1.3 json_each
+        // query has nothing to read — the normalized count is the only
+        // count now. It must still be 3 categories + 2 failing checks +
+        // 2 fixes = 7 (page 2's empty audit, page 3's missing audit and
+        // page 4's invalid JSON contribute 0).
         let new = repo.count_seo_rows("p1").unwrap();
         assert_eq!(
-            new, legacy as u32,
-            "normalized count must match the legacy json_each count"
+            new, 7,
+            "normalized count: 3 categories + 2 checks + 2 fixes"
         );
 
         // The skipped category must be persisted (NULL score) so the count
@@ -2487,7 +2471,13 @@ mod tests {
 
         let stored_a = repo.get_seo_audit_json("a").unwrap().unwrap();
         assert_eq!(stored_a.score, Some(audit.score));
-        assert_eq!(stored_a.json.as_deref(), Some(json.as_str()));
+        // S2: the full JSON is no longer persisted; `get_seo_audit_json`
+        // returns the reconstructed audit (same checks by id, same
+        // categories and fixes — except passed-check messages, which
+        // reconstruction leaves empty; the frontend localizes them by id).
+        let rebuilt: crate::seo::SeoAuditResult =
+            serde_json::from_str(stored_a.json.as_deref().unwrap()).unwrap();
+        assert_audit_rebuilt(&audit, &rebuilt);
         let stored_b = repo.get_seo_audit_json("b").unwrap().unwrap();
         assert_eq!(stored_b.score, Some(50.0));
         // Normalized rows stay in sync with the batch write.
@@ -2496,6 +2486,162 @@ mod tests {
 
         // Empty batch is a no-op, not an error.
         repo.update_seo_audits_batch("p1", &[]).unwrap();
+    }
+
+    /// S2: asserts a reconstructed audit matches the original audit, except
+    /// passed-check messages (empty on reconstruction — the frontend
+    /// localizes them by id) and check order (sorted by category, then id).
+    /// Category scores are compared with an epsilon: reconstruction sums
+    /// weights in a different order than `run_all`, so float addition can
+    /// differ by 1 ULP (the same reason `score.rs` tests use epsilon).
+    fn assert_f64_close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    }
+
+    fn assert_audit_rebuilt(
+        orig: &crate::seo::SeoAuditResult,
+        rebuilt: &crate::seo::SeoAuditResult,
+    ) {
+        assert_eq!(rebuilt.score, orig.score);
+        assert_eq!(rebuilt.grade, orig.grade);
+        assert_eq!(rebuilt.categories.len(), orig.categories.len());
+        for (got, want) in rebuilt.categories.iter().zip(orig.categories.iter()) {
+            assert_eq!(got.category, want.category);
+            assert_eq!(got.passed_checks, want.passed_checks);
+            assert_eq!(got.total_checks, want.total_checks);
+            assert_f64_close(got.weight, want.weight);
+            assert_f64_close(got.passed_weight, want.passed_weight);
+            assert_f64_close(got.total_weight, want.total_weight);
+            match (got.score, want.score) {
+                (Some(a), Some(b)) => assert_f64_close(a, b),
+                (None, None) => {}
+                (a, b) => panic!("category score mismatch: {a:?} vs {b:?}"),
+            }
+        }
+        // Priority fixes are compared as a set (sorted by id): `build`
+        // sorts by (priority, category) with a stable tiebreak on input
+        // order, and reconstruction assembles checks in (category, id)
+        // order while the original audit uses `run_all` order — the same
+        // 12 fixes, in a different within-group order.
+        let mut got_fixes: Vec<_> = rebuilt.priority_fixes.iter().collect();
+        let mut want_fixes: Vec<_> = orig.priority_fixes.iter().collect();
+        got_fixes.sort_by(|a, b| a.id.cmp(&b.id));
+        want_fixes.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            serde_json::to_value(&got_fixes).unwrap(),
+            serde_json::to_value(&want_fixes).unwrap()
+        );
+        assert_eq!(rebuilt.checks.len(), orig.checks.len());
+        for check in &orig.checks {
+            let got = rebuilt
+                .checks
+                .iter()
+                .find(|c| c.id == check.id)
+                .unwrap_or_else(|| panic!("missing check {}", check.id));
+            assert_eq!(got.category, check.category);
+            assert_eq!(got.severity, check.severity);
+            assert_eq!(got.passed, check.passed);
+            assert_eq!(got.weight, check.weight);
+            if !check.passed {
+                assert_eq!(got.message, check.message);
+                assert_eq!(got.guidance, check.guidance);
+                assert_eq!(got.evidence, check.evidence);
+                assert_eq!(
+                    serde_json::to_value(&got.examples).unwrap(),
+                    serde_json::to_value(&check.examples).unwrap()
+                );
+            } else {
+                assert!(
+                    got.message.is_empty(),
+                    "passed message must be empty on rebuild"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_s2_save_stores_skeletons_not_json_and_reads_reconstruct() {
+        let repo = test_repo();
+        // A real audit from the same engine the crawler uses.
+        let parser = crate::crawler::parser::SeoParser::new();
+        let url = url::Url::parse("https://x.com/a").unwrap();
+        let html = "<html lang=\"en\"><head><title>A</title></head><body><main><h1>A</h1><p>Text.</p></main></body></html>";
+        let (seo_data, _) = parser.parse(html, &url);
+        let audit = crate::seo::audit::audit_page(
+            &seo_data,
+            html,
+            &crate::seo::AuditContext {
+                url: url.to_string(),
+                status_code: 200,
+                size_bytes: html.len(),
+                load_time_ms: 10,
+                pagespeed_score: None,
+                response_headers: std::collections::HashMap::new(),
+                site_resources: None,
+            },
+        );
+        let json = serde_json::to_string(&audit).unwrap();
+        let mut p = page("a", "https://x.com/a", Some("A"), 200, true);
+        p.seo_audit_json = Some(json.clone());
+        p.seo_score = Some(audit.score);
+        repo.save_results_batch(&[p]).unwrap();
+
+        // The row stores skeletons, not the JSON (S2).
+        let (stored_json, skeletons): (Option<String>, Option<String>) = repo
+            .connection()
+            .query_row(
+                "SELECT seo_audit_json, seo_audit_skeletons FROM crawled_pages WHERE id = 'a'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(stored_json.is_none());
+        let skeletons = skeletons.expect("skeletons stored");
+        assert!(
+            skeletons.len() * 3 < json.len(),
+            "compact form must be much smaller than the JSON"
+        );
+
+        // Every read path returns the reconstructed audit.
+        let stored = repo.get_seo_audit_json("a").unwrap().unwrap();
+        assert_eq!(stored.score, Some(audit.score));
+        let rebuilt: crate::seo::SeoAuditResult =
+            serde_json::from_str(stored.json.as_deref().unwrap()).unwrap();
+        assert_audit_rebuilt(&audit, &rebuilt);
+
+        let detail = repo.get_page_detail("a").unwrap();
+        let rebuilt: crate::seo::SeoAuditResult =
+            serde_json::from_str(detail.page.seo_audit_json.as_deref().unwrap()).unwrap();
+        assert_audit_rebuilt(&audit, &rebuilt);
+
+        // Export batch fill.
+        let mut batch = repo.get_result_batch("p1", None, None, 10).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(batch[0].seo_audit_json.is_none());
+        repo.fill_seo_audit_json(&mut batch).unwrap();
+        let rebuilt: crate::seo::SeoAuditResult =
+            serde_json::from_str(batch[0].seo_audit_json.as_deref().unwrap()).unwrap();
+        assert_audit_rebuilt(&audit, &rebuilt);
+    }
+
+    #[test]
+    fn test_s2_legacy_json_read_verbatim() {
+        let repo = test_repo();
+        // A legacy row: JSON stored, no skeletons.
+        repo.connection()
+            .execute(
+                "INSERT INTO crawled_pages
+                    (id, config_id, project_id, url, status_code, title, is_indexable, depth, crawl_timestamp, seo_score, seo_audit_json)
+                 VALUES ('a', 'cfg', 'p1', 'https://x.com/a', 200, 'A', 1, 0, datetime('now'), 77.0,
+                         '{\"score\":77.0,\"grade\":\"C\",\"categories\":[],\"checks\":[],\"priority_fixes\":[]}')",
+                [],
+            )
+            .unwrap();
+        let stored = repo.get_seo_audit_json("a").unwrap().unwrap();
+        assert_eq!(stored.score, Some(77.0));
+        assert!(stored.json.as_deref().unwrap().contains("\"score\":77.0"));
+        let detail = repo.get_page_detail("a").unwrap();
+        assert_eq!(detail.page.seo_audit_json, stored.json);
     }
 
     #[test]

@@ -1143,12 +1143,16 @@ async fn export_page_passes(
         let last_ts = last_timestamp.clone();
         let last_id_cursor = last_id.clone();
         let batch = with_repo_arc(state, move |repo| {
-            repo.get_result_batch(
+            let mut batch = repo.get_result_batch(
                 &pid,
                 last_ts.as_deref(),
                 last_id_cursor.as_deref(),
                 PAGE_BATCH_SIZE,
-            )
+            )?;
+            // S2: rows without a stored audit JSON carry compact skeletons;
+            // fill them so the sheet writers see the same audit as before.
+            repo.fill_seo_audit_json(&mut batch)?;
+            Ok(batch)
         })
         .await?;
         if batch.is_empty() {
@@ -1207,12 +1211,16 @@ async fn export_csv_single(
         let last_ts = last_timestamp.clone();
         let last_id_cursor = last_id.clone();
         let batch = with_repo_arc(state, move |repo| {
-            repo.get_result_batch(
+            let mut batch = repo.get_result_batch(
                 &pid,
                 last_ts.as_deref(),
                 last_id_cursor.as_deref(),
                 PAGE_BATCH_SIZE,
-            )
+            )?;
+            // S2: fill reconstructed audits for rows without a stored JSON
+            // (see the XLSX loop above).
+            repo.fill_seo_audit_json(&mut batch)?;
+            Ok(batch)
         })
         .await?;
         if batch.is_empty() {
@@ -1842,27 +1850,9 @@ mod tests {
             total_seo, 1809,
             "normalized count over the 1005-page fixture"
         );
-        let legacy: i64 = with_repo_arc(&state, |repo| {
-            Ok(repo.connection().query_row(
-                "SELECT
-                    (SELECT COUNT(*) FROM crawled_pages p, json_each(p.seo_audit_json, '$.categories') c
-                     WHERE p.project_id = ?1 AND p.seo_audit_json IS NOT NULL AND json_valid(p.seo_audit_json))
-                  + (SELECT COUNT(*) FROM crawled_pages p, json_each(p.seo_audit_json, '$.checks') c
-                     WHERE p.project_id = ?1 AND p.seo_audit_json IS NOT NULL AND json_valid(p.seo_audit_json)
-                       AND json_extract(c.value, '$.passed') = 0)
-                  + (SELECT COUNT(*) FROM crawled_pages p, json_each(p.seo_audit_json, '$.priority_fixes') c
-                     WHERE p.project_id = ?1 AND p.seo_audit_json IS NOT NULL AND json_valid(p.seo_audit_json))",
-                rusqlite::params!["p1"],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-        assert_eq!(
-            legacy as u32, total_seo,
-            "normalized count must match the legacy json_each count on the fixture"
-        );
-
+        // S2: the full JSON is no longer stored, so the pre-1.3 json_each
+        // query has nothing to read — the normalized count (1809, asserted
+        // above) is the only count now.
         let path = std::env::var("OC_XLSX_REF_PATH")
             .unwrap_or_else(|_| "/tmp/xlsx_before.xlsx".to_string());
         let _ = std::fs::remove_file(&path);

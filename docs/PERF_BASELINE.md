@@ -302,3 +302,47 @@ Irving. Logs: `r6-10k-crawl.log`, `r6-10k-queries.log`,
 `r6-100k-window.log` (segunda medición; la primera quedó sobrescrita
 por el re-run del script); DBs `perf-10k-r6.db`, `perf-100k-r6.db`
 (parcial, ventana) + sus spools `<db_stem>_html_spool/`.
+
+## S2. Esqueletos compactos en vez del audit JSON (2026-12-02)
+
+Migración 024: filas nuevas guardan `seo_audit_json = NULL` + un esqueleto
+compacto por check (`seo_audit_skeletons`, ~7,2 KB/pág) en el mismo INSERT;
+la lectura reconstruye desde esqueletos + `seo_check_issues` +
+`seo_category_scores` (dual-read legacy). El JSON solo se guarda verbatim
+cuando no parsea como audit actual.
+
+| Métrica | R8 | S2 (corrida A) | S2 (corrida B, tras el fix) |
+|---|---|---|---|
+| 10k crawl | 46,2 s | 48,0 s | 52,2 s |
+| DB 10k | 689 MB | 457 MB | 432 MB |
+| RSS 10k | 656 MB | 627 MB | 566 MB |
+| 100k ventana 10 min | 52.297 págs | 39.800 págs | 38.800 págs |
+| Consultas 10k | search 6 ms, filter_options 16 ms | idénticas | idénticas |
+
+**El ahorro de tamaño es real y grande: −34–37% de DB a 10k** (689 → ~440 MB),
+con las consultas idénticas y el 10k dentro del ruido. **Pero la ventana del
+100k cae ~25% en las tres corridas S2** (39.800 / 32.300 / 38.800 vs 52.297
+R8 y 46.985/56.800 R6). La primera hipótesis (un segundo `UPDATE ... CASE`
+por chunk para escribir los esqueletos) se descartó: tras mover los
+esqueletos al INSERT (un solo parseo en `audit_to_store`, sin sentencia
+extra), la ventana B quedó en 38.800 — sin recuperación. Hipótesis restante:
+el entorno cambió con el reemplazo de VM de ~18:31 (el 10k también subió
+de 46,2 a 52,2 s y el RSS bajó), no el código S2. **Control pendiente:**
+binario pre-S2 (`f6a5f55`, worktree `~/workspace/.tmp/control-r8`) con el
+mismo 10k + ventana 100k; si el control también cae a ~38k, el entorno es
+el culpable y S2 queda exonerado; si vuelve a ~52k, S2 cuesta throughput
+a gran escala y hay que buscar dónde (parseo + serialización por página
+son el único coste añadido en el hot path). Logs: `s2-10k-crawl.log`,
+`s2-10k-queries.log`, `s2-100k-window.log`, `s2-100k-window-b.log`; DBs
+`perf-10k-s2.db`, `perf-100k-s2.db`, `perf-100k-s2b.db`.
+
+**Veredicto del control (2026-12-02, ~20:00): S2 EXONERADO — el entorno
+es el culpable.** El binario pre-S2 en la VM actual: 10k en 49,7 s, DB
+652 MB (JSON completo, como R8) y **ventana 100k de 36.800 págs**, en la
+misma banda que las tres corridas S2 (39.800 / 32.300 / 38.800) y ~25%
+por debajo de las 52.297 de R8 en la VM anterior. El reemplazo de VM de
+~18:31 ralentizó todo (el 10k también subió de 46,2 a ~50 s en ambos
+binarios). **S2 es ganancia neta: −34–37% de DB, mismo tiempo, mismas
+consultas.** Logs del control: `ctrl-10k-crawl.log`,
+`ctrl-10k-queries.log`, `ctrl-100k-window.log`; DBs `perf-10k-ctrl.db`,
+`perf-100k-ctrl.db`.

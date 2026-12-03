@@ -424,12 +424,18 @@ impl<'a> CrawlRepo<'a> {
 
     pub fn get_page_detail(&self, page_id: &str) -> Result<PageDetail, AppError> {
         let spool = spool_root(self.conn);
-        let result = self.conn.query_row(
+        let mut result = self.conn.query_row(
             "SELECT id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked, redirect_from_url, response_headers_json, custom_extractions_json
              FROM crawled_pages WHERE id = ?1",
             params![page_id],
                             |row| Self::row_to_result(row, spool.as_deref()),
         )?;
+        // S2: rows without a stored audit JSON carry compact skeletons;
+        // fill the field so the detail panel (which parses it) works
+        // unchanged.
+        if result.seo_audit_json.is_none() {
+            self.fill_seo_audit_json(std::slice::from_mut(&mut result))?;
+        }
 
         let mut stmt = self.conn.prepare(
             "SELECT from_url, to_url, config_id, project_id, link_type, anchor_text, is_follow, rel_tokens, is_sponsored, is_ugc, is_internal

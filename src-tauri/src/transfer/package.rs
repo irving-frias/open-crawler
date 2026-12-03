@@ -551,6 +551,7 @@ fn copy_projects(
     copy_errors(src, &tx, &project_map, &imported, &config_map)?;
     copy_page_issues(src, &tx, &project_map, &imported, &page_map)?;
     copy_page_keywords(src, &tx, &project_map, &imported, &page_map)?;
+    copy_seo_normalized(src, &tx, &project_map, &imported, &page_map)?;
     copy_snapshots(src, &tx, &project_map, &imported, &page_map, &config_map)?;
     copy_queue(src, &tx, &imported, &session_map)?;
 
@@ -741,7 +742,7 @@ fn copy_pages(
                 hreflang_json, semantic_issues_json, html_body, screenshot_png,
                 readability_score, content_hash, duplicate_group_id,
                 keywords_json, og_json, pagespeed_score, pagespeed_json,
-                seo_score, seo_audit_json, blocked
+                seo_score, seo_audit_json, blocked, seo_audit_skeletons
          FROM crawled_pages WHERE project_id IN ({})",
         in_placeholders(imported.len())
     ))?;
@@ -754,9 +755,10 @@ fn copy_pages(
              parent_url, crawl_timestamp, html_lang, hreflang_json,
              semantic_issues_json, html_body, screenshot_png, readability_score,
              content_hash, duplicate_group_id, keywords_json, og_json,
-             pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked)
+             pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked,
+             seo_audit_skeletons)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
     )?;
     let mut page_map: HashMap<String, String> = HashMap::new();
 
@@ -798,6 +800,7 @@ fn copy_pages(
             row.get::<_, Option<f64>>(27)?,
             row.get::<_, Option<String>>(28)?,
             row.get::<_, i64>(29)?,
+            row.get::<_, Option<String>>(30)?,
         ])?;
         page_map.insert(old_page_id, new_page_id);
     }
@@ -965,6 +968,110 @@ fn copy_page_keywords(
             row.get::<_, String>(1)?,
             row.get::<_, i64>(2)?,
         ])?;
+    }
+    Ok(())
+}
+
+/// S2: copies the normalized SEO tables (`seo_category_scores`,
+/// `seo_check_issues`) plus the materialized per-project counters, so
+/// imported projects can reconstruct their audits (S2 rows store no JSON)
+/// and `count_seo_rows` works on them. Page/project ids are remapped like
+/// every other per-page table. Previously transfer copied neither table,
+/// so imported projects had no normalized rows at all.
+fn copy_seo_normalized(
+    src: &Connection,
+    tx: &rusqlite::Transaction<'_>,
+    project_map: &HashMap<String, String>,
+    imported: &HashSet<String>,
+    page_map: &HashMap<String, String>,
+) -> Result<(), AppError> {
+    let project_ids: Vec<&String> = imported.iter().collect();
+    {
+        let mut stmt = src.prepare(&format!(
+            "SELECT page_id, project_id, category, score
+             FROM seo_category_scores WHERE project_id IN ({})",
+            in_placeholders(imported.len())
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(project_ids.iter().copied()))?;
+        let mut insert = tx.prepare(
+            "INSERT OR REPLACE INTO seo_category_scores (page_id, project_id, category, score)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        while let Some(row) = rows.next()? {
+            let old_page_id: String = row.get(0)?;
+            let Some(new_page_id) = page_map.get(&old_page_id) else {
+                continue;
+            };
+            let old_project: String = row.get(1)?;
+            let Some(new_project) = project_map.get(&old_project) else {
+                continue;
+            };
+            insert.execute(params![
+                new_page_id,
+                new_project,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+            ])?;
+        }
+    }
+    {
+        let mut stmt = src.prepare(&format!(
+            "SELECT page_id, project_id, category, severity, check_id, message, guidance, evidence, examples_json
+             FROM seo_check_issues WHERE project_id IN ({})",
+            in_placeholders(imported.len())
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(project_ids.iter().copied()))?;
+        let mut insert = tx.prepare(
+            "INSERT OR REPLACE INTO seo_check_issues
+                (page_id, project_id, category, severity, check_id, message, guidance, evidence, examples_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        )?;
+        while let Some(row) = rows.next()? {
+            let old_page_id: String = row.get(0)?;
+            let Some(new_page_id) = page_map.get(&old_page_id) else {
+                continue;
+            };
+            let old_project: String = row.get(1)?;
+            let Some(new_project) = project_map.get(&old_project) else {
+                continue;
+            };
+            insert.execute(params![
+                new_page_id,
+                new_project,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+            ])?;
+        }
+    }
+    {
+        let mut stmt = src.prepare(&format!(
+            "SELECT project_id, category_count, check_issue_count, priority_fix_total
+             FROM project_seo_counts WHERE project_id IN ({})",
+            in_placeholders(imported.len())
+        ))?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(project_ids.iter().copied()))?;
+        let mut insert = tx.prepare(
+            "INSERT OR REPLACE INTO project_seo_counts
+                (project_id, category_count, check_issue_count, priority_fix_total)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        while let Some(row) = rows.next()? {
+            let old_project: String = row.get(0)?;
+            let Some(new_project) = project_map.get(&old_project) else {
+                continue;
+            };
+            insert.execute(params![
+                new_project,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ])?;
+        }
     }
     Ok(())
 }
@@ -1291,6 +1398,44 @@ mod tests {
         ) = counts(&src_conn, &pid);
 
         let repo = CrawlRepo::new(&src_conn, None);
+        // S2: give one page a real audit (via update_seo_audits_batch, which
+        // now stores skeletons + normalized rows instead of the JSON) so the
+        // round trip must carry the normalized SEO tables.
+        let parser = crate::crawler::parser::SeoParser::new();
+        let url = url::Url::parse("https://x.com/a").unwrap();
+        let html = "<html lang=\"en\"><head><title>A</title></head><body><main><h1>A</h1><p>Text.</p></main></body></html>";
+        let (seo_data, _) = parser.parse(html, &url);
+        let audit = crate::seo::audit::audit_page(
+            &seo_data,
+            html,
+            &crate::seo::AuditContext {
+                url: url.to_string(),
+                status_code: 200,
+                size_bytes: html.len(),
+                load_time_ms: 10,
+                pagespeed_score: None,
+                response_headers: std::collections::HashMap::new(),
+                site_resources: None,
+            },
+        );
+        let json = serde_json::to_string(&audit).unwrap();
+        repo.update_seo_audits_batch(
+            &pid,
+            &[(
+                "page-proj-Site A-1".to_string(),
+                audit.score,
+                Some(json),
+                None,
+            )],
+        )
+        .unwrap();
+        let src_seo_cats: i64 = src_conn
+            .query_row("SELECT COUNT(*) FROM seo_category_scores", [], |r| r.get(0))
+            .unwrap();
+        let src_seo_issues: i64 = src_conn
+            .query_row("SELECT COUNT(*) FROM seo_check_issues", [], |r| r.get(0))
+            .unwrap();
+        assert!(src_seo_cats > 0 && src_seo_issues > 0);
         export_package_inner(&repo, &work.0, None, false, false, &pkg_path).unwrap();
 
         // Zip contains exactly the two entries and a correct checksum.
@@ -1336,6 +1481,27 @@ mod tests {
         assert_eq!(new_counts.6, src_sess);
         assert_eq!(new_counts.7, src_queue);
         assert_eq!(new_counts.8, src_kw, "materialized keywords must be copied");
+
+        // S2: the normalized SEO tables travel with the package, so the
+        // imported project can reconstruct its audits.
+        let dest_seo_cats: i64 = dest_conn
+            .query_row("SELECT COUNT(*) FROM seo_category_scores", [], |r| r.get(0))
+            .unwrap();
+        let dest_seo_issues: i64 = dest_conn
+            .query_row("SELECT COUNT(*) FROM seo_check_issues", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(dest_seo_cats, src_seo_cats);
+        assert_eq!(dest_seo_issues, src_seo_issues);
+        let new_page_id: String = dest_conn
+            .query_row(
+                "SELECT id FROM crawled_pages WHERE url = 'https://x.com/a'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let stored = dest_repo.get_seo_audit_json(&new_page_id).unwrap().unwrap();
+        assert_eq!(stored.score, Some(audit.score));
+        assert!(stored.json.is_some(), "imported audit must reconstruct");
 
         // Pages keep their rows but point at the re-keyed config/project.
         let (url, cfg_id, project_id): (String, String, String) = dest_conn

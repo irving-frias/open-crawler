@@ -7,7 +7,9 @@ use crate::db::CrawlSessionInfo;
 use crate::error::AppError;
 use crate::models::{CrawlConfig, CrawlResult, PageLink, RedirectRecord};
 
-use super::seo::{delete_seo_normalized, save_seo_normalized, save_seo_normalized_batch};
+use super::seo::{
+    audit_to_store, delete_seo_normalized, save_seo_normalized, save_seo_normalized_batch,
+};
 use super::{
     delete_where_id_in, execute_multi_row_insert, row_value_in_groups, spool_root, sql_box,
     store_html_body, store_html_body_root, CrawlRepo, MAX_IN_PAIRS_PER_STATEMENT,
@@ -257,10 +259,13 @@ impl<'a> CrawlRepo<'a> {
             "DELETE FROM page_links WHERE project_id = ?1 AND from_url = ?2",
             params![project_id, result.url],
         )?;
+        // S2: one parse gives both values the row persists — NULL JSON +
+        // compact skeletons when the audit parses, verbatim JSON otherwise.
+        let (json_to_store, skeletons) = audit_to_store(&result.seo_audit_json);
         tx.execute(
             "INSERT INTO crawled_pages
-             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked, response_headers_json, custom_extractions_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, seo_audit_skeletons, blocked, response_headers_json, custom_extractions_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
             params![
                 result.id,
                 result.config_id,
@@ -289,7 +294,8 @@ impl<'a> CrawlRepo<'a> {
                 result.pagespeed_score,
                 result.pagespeed_json,
                 result.seo_score,
-                result.seo_audit_json,
+                sql_box(json_to_store),
+                sql_box(skeletons),
                 result.blocked as i32,
                 result.response_headers_json,
                 result.custom_extractions_json,
@@ -417,6 +423,10 @@ impl<'a> CrawlRepo<'a> {
         let rows: Vec<Vec<Box<dyn rusqlite::types::ToSql>>> = unique
             .iter()
             .map(|result| {
+                // S2: one parse gives both values the row persists — NULL
+                // JSON + compact skeletons when the audit parses, verbatim
+                // JSON otherwise.
+                let (json_to_store, skeletons) = audit_to_store(&result.seo_audit_json);
                 vec![
                     sql_box(result.id.clone()),
                     sql_box(result.config_id.clone()),
@@ -450,7 +460,8 @@ impl<'a> CrawlRepo<'a> {
                     sql_box(result.pagespeed_score),
                     sql_box(result.pagespeed_json.clone()),
                     sql_box(result.seo_score),
-                    sql_box(result.seo_audit_json.clone()),
+                    sql_box(json_to_store),
+                    sql_box(skeletons),
                     sql_box(result.blocked as i32),
                     sql_box(result.response_headers_json.clone()),
                     sql_box(result.custom_extractions_json.clone()),
@@ -460,7 +471,7 @@ impl<'a> CrawlRepo<'a> {
         execute_multi_row_insert(
             &tx,
             "INSERT INTO crawled_pages
-             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked, response_headers_json, custom_extractions_json)
+             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, seo_audit_skeletons, blocked, response_headers_json, custom_extractions_json)
              VALUES",
             &rows,
         )?;
