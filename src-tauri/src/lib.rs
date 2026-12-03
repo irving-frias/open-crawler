@@ -118,15 +118,7 @@ pub fn run() {
 
     let builder = {
         let base = tauri::Builder::default()
-            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                // A second launch focuses the existing main window instead of
-                // opening a second instance (which would fight over the DB).
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_focus();
-                }
-            }))
             .plugin(tauri_plugin_opener::init())
-            .plugin(tauri_plugin_window_state::Builder::default().build())
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_fs::init())
             .plugin(tauri_plugin_notification::init())
@@ -140,7 +132,18 @@ pub fn run() {
         }
         #[cfg(not(mobile))]
         {
-            base
+            // T57: single-instance y window-state son plugins solo de
+            // escritorio — sus crates se compilan vacíos en Android/iOS
+            // (`#![cfg(not(any(target_os = "android", target_os = "ios")))]`)
+            // y registrarlos aquí rompía el build de Android.
+            base.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                // A second launch focuses the existing main window instead of
+                // opening a second instance (which would fight over the DB).
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_focus();
+                }
+            }))
+            .plugin(tauri_plugin_window_state::Builder::default().build())
         }
     };
 

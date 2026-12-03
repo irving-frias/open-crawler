@@ -74,7 +74,7 @@ keyring = { version = "3", default-features = false, features = ["apple-native",
 dirs = "7.0.0"
 rmcp = { version = "3.11.0", features = ["server", "transport-io"] }
 schemars = { version = "1.2.3", features = ["derive"] }
-printpdf = { version = "0.8", features = ["png", "jpeg"] }
+printpdf = { version = "0.8", default-features = false, features = ["png", "jpeg"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "rustls-tls", "socks", "stream"] }

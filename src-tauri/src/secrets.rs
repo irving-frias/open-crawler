@@ -1,7 +1,10 @@
 use crate::db::CrawlRepo;
 use crate::error::AppError;
 
-/// Service name used for OS keychain entries.
+/// Service name used for OS keychain entries (desktop only: the keyring
+/// backend does not exist on mobile, so the constant would be dead code
+/// there).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const KEYRING_SERVICE: &str = "open-crawler";
 
 /// Keys that hold sensitive API credentials. Kept in the OS keychain on
