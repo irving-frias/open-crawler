@@ -23,7 +23,9 @@ use printpdf::{
     PdfSaveOptions, Point, Polygon, Pt, RawImage, Rgb, TextItem, XObjectTransform,
 };
 
-use crate::models::{HealthScore, SeoOverview, WorstPage};
+use crate::crux::CruxRecord;
+use crate::models::link_analysis::InternalLinking;
+use crate::models::{HealthScore, SeoIssueCount, SeoOverview, WorstPage};
 
 /// Everything the report needs, gathered by the command in one repo call.
 pub struct ReportData {
@@ -45,6 +47,85 @@ pub struct ReportData {
     pub include_summary: bool,
     pub include_worklist: bool,
     pub include_top_urls: bool,
+    /// Internal linking (F2-T01, T30): orphans, depth, PageRank, broken
+    /// targets. `None` when the project has no crawled pages yet.
+    pub internal_linking: Option<InternalLinking>,
+    /// Core Web Vitals (F2-T02): cached CrUX field data per project origin
+    /// plus the stored lab PageSpeed summary. `None` when neither exists —
+    /// the export never calls the CrUX API, so without cached data the
+    /// section reports "No configurado" instead of inventing numbers.
+    pub cwv: Option<CwvSection>,
+    /// Structured data (F2-T03) from the schema checks that exist in main.
+    /// `None` when the audit never ran the `sxo` category.
+    pub structured_data: Option<StructuredDataSection>,
+    /// Security headers + compliance (F2-T04). `None` when the audit never
+    /// ran the `security`/`compliance` categories.
+    pub security: Option<SecuritySection>,
+    /// Every failing check (F2-T06 annex), not just the top 15 of the
+    /// work list. Empty when nothing fails (or the work list is off).
+    pub all_issues: Vec<SeoIssueCount>,
+    /// Comparison with the previous snapshot (F2-T07). `None` with fewer
+    /// than two snapshots.
+    pub snapshot_diff: Option<SnapshotDiffSection>,
+}
+
+/// Core Web Vitals section (F2-T02).
+#[derive(Debug, Clone)]
+pub struct CwvSection {
+    /// One cached CrUX record per project origin that has fresh data
+    /// (p75 LCP/INP/CLS, 28-day window, phones).
+    pub origins: Vec<CruxRecord>,
+    /// Pages with a stored lab PageSpeed score.
+    pub pagespeed_pages: u32,
+    /// Average stored lab score (0..100).
+    pub pagespeed_avg: Option<f64>,
+}
+
+/// Structured data section (F2-T03): failing-page counts per schema check
+/// that exists in main (`json_ld_valid`, `schema_completeness`,
+/// `author_schema`, `freshness_dates`, `faq_accordion_without_schema`).
+/// The finer T22 detail (broken blocks with line/column, unnamed
+/// entities) is not in main yet and will enrich this section when T22
+/// lands — the counts here never come from a fresh parse.
+#[derive(Debug, Clone, Default)]
+pub struct StructuredDataSection {
+    pub audited_pages: u32,
+    pub invalid_json_ld_pages: u32,
+    pub incomplete_schema_pages: u32,
+    pub missing_author_pages: u32,
+    pub missing_freshness_pages: u32,
+    pub faq_without_schema_pages: u32,
+}
+
+/// One check's failing-page count (F2-T04).
+#[derive(Debug, Clone)]
+pub struct CheckStatusRow {
+    pub id: String,
+    pub failing_pages: u32,
+}
+
+/// Security + compliance section (F2-T04): the 6 security header checks
+/// and the 3 compliance checks, each with its failing-page count
+/// (0 = the header/condition holds on every audited page).
+#[derive(Debug, Clone, Default)]
+pub struct SecuritySection {
+    pub headers: Vec<CheckStatusRow>,
+    pub compliance: Vec<CheckStatusRow>,
+}
+
+/// Snapshot comparison section (F2-T07): totals plus a 10-URL sample per
+/// section (new / removed / changed) against the previous snapshot.
+#[derive(Debug, Clone, Default)]
+pub struct SnapshotDiffSection {
+    pub before_time: String,
+    pub after_time: String,
+    pub new_count: u32,
+    pub removed_count: u32,
+    pub changed_count: u32,
+    pub unchanged_count: u32,
+    pub new_urls: Vec<String>,
+    pub removed_urls: Vec<String>,
+    pub changed_urls: Vec<String>,
 }
 
 const PAGE_W: f32 = 210.0;
@@ -164,6 +245,29 @@ struct Strings {
     with_errors: &'static str,
     pages_audited: &'static str,
     avg_score_label: &'static str,
+    // Fase 2 sections.
+    not_configured: &'static str,
+    internal_linking: &'static str,
+    orphans_label: &'static str,
+    depth_label: &'static str,
+    pagerank_label: &'static str,
+    broken_label: &'static str,
+    cwv: &'static str,
+    cwv_field: &'static str,
+    cwv_lab: &'static str,
+    structured: &'static str,
+    security_title: &'static str,
+    annex: &'static str,
+    snapshot_diff: &'static str,
+    new_label: &'static str,
+    removed_label: &'static str,
+    changed_label: &'static str,
+    unchanged_label: &'static str,
+    verdict_good: &'static str,
+    verdict_needs_improvement: &'static str,
+    verdict_poor: &'static str,
+    unreachable_label: &'static str,
+    links_label: &'static str,
 }
 
 fn strings(locale: &str) -> Strings {
@@ -203,6 +307,28 @@ fn strings(locale: &str) -> Strings {
             with_errors: "with errors",
             pages_audited: "pages audited",
             avg_score_label: "average score",
+            not_configured: "Not configured",
+            internal_linking: "Internal linking",
+            orphans_label: "Orphan pages",
+            depth_label: "Depth",
+            pagerank_label: "Internal PageRank (top)",
+            broken_label: "Broken internal links",
+            cwv: "Core Web Vitals",
+            cwv_field: "Field data (CrUX, 28 days)",
+            cwv_lab: "Lab data (PageSpeed)",
+            structured: "Structured data",
+            security_title: "Security & compliance",
+            annex: "Appendix: all issues",
+            snapshot_diff: "Comparison with the previous snapshot",
+            new_label: "New",
+            removed_label: "Removed",
+            changed_label: "Changed",
+            unchanged_label: "Unchanged",
+            verdict_good: "Good",
+            verdict_needs_improvement: "Needs improvement",
+            verdict_poor: "Poor",
+            unreachable_label: "Unreachable",
+            links_label: "links",
         }
     } else {
         Strings {
@@ -239,6 +365,28 @@ fn strings(locale: &str) -> Strings {
             with_errors: "con errores",
             pages_audited: "páginas auditadas",
             avg_score_label: "puntuación media",
+            not_configured: "No configurado",
+            internal_linking: "Enlaces internos",
+            orphans_label: "Páginas huérfanas",
+            depth_label: "Profundidad",
+            pagerank_label: "PageRank interno (top)",
+            broken_label: "Enlaces internos rotos",
+            cwv: "Core Web Vitals",
+            cwv_field: "Datos de campo (CrUX, 28 días)",
+            cwv_lab: "Datos de laboratorio (PageSpeed)",
+            structured: "Datos estructurados",
+            security_title: "Seguridad y cumplimiento",
+            annex: "Anexo: todos los issues",
+            snapshot_diff: "Comparativa con el snapshot anterior",
+            new_label: "Nuevas",
+            removed_label: "Eliminadas",
+            changed_label: "Cambiadas",
+            unchanged_label: "Sin cambios",
+            verdict_good: "Bueno",
+            verdict_needs_improvement: "Necesita mejora",
+            verdict_poor: "Pobre",
+            unreachable_label: "No alcanzables",
+            links_label: "enlaces",
         }
     }
 }
@@ -265,6 +413,39 @@ fn severity_color(severity: &str) -> Rgb {
         "error" => RED,
         "warning" => AMBER,
         _ => DEFAULT_ACCENT,
+    }
+}
+
+/// CrUX field-data verdicts (F2-T02, umbrales T31): LCP < 2500 ms,
+/// INP < 200 ms, CLS < 0.1 = bueno; LCP < 4000, INP < 500, CLS < 0.25 =
+/// necesita mejora; el resto, pobre.
+fn cwv_verdict_lcp(ms: u32, s: &Strings) -> &str {
+    if ms < 2500 {
+        s.verdict_good
+    } else if ms < 4000 {
+        s.verdict_needs_improvement
+    } else {
+        s.verdict_poor
+    }
+}
+
+fn cwv_verdict_inp(ms: u32, s: &Strings) -> &str {
+    if ms < 200 {
+        s.verdict_good
+    } else if ms < 500 {
+        s.verdict_needs_improvement
+    } else {
+        s.verdict_poor
+    }
+}
+
+fn cwv_verdict_cls(cls: f64, s: &Strings) -> &str {
+    if cls < 0.1 {
+        s.verdict_good
+    } else if cls < 0.25 {
+        s.verdict_needs_improvement
+    } else {
+        s.verdict_poor
     }
 }
 
@@ -857,6 +1038,216 @@ pub fn build_report_pdf(data: &ReportData) -> Vec<u8> {
         }
     }
 
+    // ---- Internal linking (F2-T01) ----
+    if let Some(links) = &data.internal_linking {
+        b.heading(s.internal_linking);
+        b.line(
+            10.5,
+            false,
+            DARK,
+            &format!(
+                "{}: {} · {}: {:.1} / {} · {}: {}",
+                s.orphans_label,
+                links.orphan_count,
+                s.depth_label,
+                links.avg_depth.unwrap_or(0.0),
+                links.max_depth,
+                s.unreachable_label,
+                links.unreachable_pages
+            ),
+        );
+        if !links.pagerank_top.is_empty() {
+            b.gap(2.0);
+            b.line(12.0, true, DARK, s.pagerank_label);
+            for ranked in links.pagerank_top.iter().take(5) {
+                b.ensure(8.0);
+                b.line(
+                    10.0,
+                    false,
+                    DARK,
+                    &format!("{:.0} · {}", ranked.rank, ranked.url),
+                );
+            }
+        }
+        if !links.broken_links.is_empty() {
+            b.gap(2.0);
+            b.line(12.0, true, DARK, s.broken_label);
+            for broken in links.broken_links.iter().take(10) {
+                b.ensure(8.0);
+                b.line(
+                    10.0,
+                    false,
+                    DARK,
+                    &format!(
+                        "{} · {} {} · {}",
+                        broken.status_code, broken.links, s.links_label, broken.url
+                    ),
+                );
+            }
+        }
+        b.line(
+            10.0,
+            false,
+            MUTED,
+            &format!(
+                "3xx: {} · 404: {}",
+                links.links_to_redirects, links.links_to_404
+            ),
+        );
+    }
+
+    // ---- Core Web Vitals (F2-T02) ----
+    b.heading(s.cwv);
+    match &data.cwv {
+        Some(cwv) => {
+            if !cwv.origins.is_empty() {
+                b.line(12.0, true, DARK, s.cwv_field);
+            }
+            for record in &cwv.origins {
+                b.line(11.0, true, DARK, &record.origin);
+                if let Some(lcp) = record.lcp_p75_ms {
+                    b.line(
+                        10.5,
+                        false,
+                        DARK,
+                        &format!("LCP p75: {lcp} ms · {}", cwv_verdict_lcp(lcp, &s)),
+                    );
+                }
+                if let Some(inp) = record.inp_p75_ms {
+                    b.line(
+                        10.5,
+                        false,
+                        DARK,
+                        &format!("INP p75: {inp} ms · {}", cwv_verdict_inp(inp, &s)),
+                    );
+                }
+                if let Some(cls) = record.cls_p75 {
+                    b.line(
+                        10.5,
+                        false,
+                        DARK,
+                        &format!("CLS p75: {cls:.2} · {}", cwv_verdict_cls(cls, &s)),
+                    );
+                }
+                b.gap(2.0);
+            }
+            if cwv.pagespeed_pages > 0 {
+                b.line(
+                    10.5,
+                    false,
+                    DARK,
+                    &format!(
+                        "{}: {} · {}",
+                        s.cwv_lab,
+                        cwv.pagespeed_pages,
+                        cwv.pagespeed_avg
+                            .map(|a| format!("{a:.0}"))
+                            .unwrap_or_else(|| "—".to_string())
+                    ),
+                );
+            }
+        }
+        None => {
+            b.line(10.5, false, MUTED, s.not_configured);
+        }
+    }
+
+    // ---- Structured data (F2-T03) ----
+    b.heading(s.structured);
+    match &data.structured_data {
+        Some(sd) => {
+            for (label, count) in [
+                ("JSON-LD inválido", sd.invalid_json_ld_pages),
+                ("Schema incompleto", sd.incomplete_schema_pages),
+                ("Sin autor", sd.missing_author_pages),
+                ("Sin fechas", sd.missing_freshness_pages),
+                ("FAQ sin schema", sd.faq_without_schema_pages),
+            ] {
+                b.line(
+                    10.5,
+                    false,
+                    DARK,
+                    &format!(
+                        "{label}: {count} {} {} {}",
+                        s.of_word, sd.audited_pages, s.pages_label
+                    ),
+                );
+            }
+        }
+        None => {
+            b.line(10.5, false, MUTED, s.not_configured);
+        }
+    }
+
+    // ---- Security & compliance (F2-T04) ----
+    b.heading(s.security_title);
+    match &data.security {
+        Some(sec) => {
+            for row in sec.headers.iter().chain(sec.compliance.iter()) {
+                b.line(
+                    10.5,
+                    false,
+                    DARK,
+                    &format!("{}: {} {}", row.id, row.failing_pages, s.pages_label),
+                );
+            }
+        }
+        None => {
+            b.line(10.5, false, MUTED, s.not_configured);
+        }
+    }
+
+    // ---- Snapshot comparison (F2-T07) ----
+    if let Some(diff) = &data.snapshot_diff {
+        b.heading(s.snapshot_diff);
+        b.line(
+            10.5,
+            false,
+            DARK,
+            &format!("{} → {}", diff.before_time, diff.after_time),
+        );
+        b.line(
+            10.5,
+            false,
+            DARK,
+            &format!(
+                "{}: {} · {}: {} · {}: {} · {}: {}",
+                s.new_label,
+                diff.new_count,
+                s.removed_label,
+                diff.removed_count,
+                s.changed_label,
+                diff.changed_count,
+                s.unchanged_label,
+                diff.unchanged_count
+            ),
+        );
+    }
+
+    // ---- Appendix: all issues (F2-T06) ----
+    if data.include_worklist && !data.all_issues.is_empty() {
+        b.heading(s.annex);
+        for issue in &data.all_issues {
+            b.ensure(13.0);
+            let tag = severity_label(&issue.severity, &s);
+            let color = severity_color(&issue.severity);
+            b.text_at(MARGIN, b.y, 10.5, true, color, &format!("[{tag}]"));
+            let tag_w = b.width_pt(&format!("[{tag}]"), 10.5, true) * MM_PER_PT + 3.0;
+            b.text_at(MARGIN + tag_w, b.y, 10.5, true, DARK, &issue.id);
+            b.y -= lh(10.5);
+            b.line(
+                10.0,
+                false,
+                MUTED,
+                &format!(
+                    "{}: {} · {}: {}",
+                    s.pages_label, issue.occurrences, s.impact_label, issue.impact_score
+                ),
+            );
+            b.gap(1.5);
+        }
+    }
+
     let pages = b.finish();
     let mut warnings = Vec::new();
     doc.with_pages(pages)
@@ -933,6 +1324,105 @@ mod tests {
             include_summary: true,
             include_worklist: true,
             include_top_urls: true,
+            internal_linking: Some(crate::models::link_analysis::InternalLinking {
+                total_internal_links: 42,
+                urls_with_inlinks: 9,
+                orphan_count: 1,
+                orphans: vec![crate::models::link_analysis::OrphanPage {
+                    url: "https://example.com/huerfana".to_string(),
+                    score: Some(55.0),
+                    status_code: Some(200),
+                }],
+                avg_depth: Some(1.8),
+                max_depth: 3,
+                unreachable_pages: 1,
+                depth_distribution: vec![crate::models::link_analysis::DepthBucket {
+                    depth: 0,
+                    pages: 1,
+                }],
+                pagerank_top: vec![crate::models::link_analysis::RankedUrl {
+                    url: "https://example.com/".to_string(),
+                    rank: 100.0,
+                    inlinks: 8,
+                }],
+                pagerank_bottom: vec![],
+                generic_anchors: vec![],
+                broken_links: vec![crate::models::link_analysis::BrokenInternalLink {
+                    url: "https://example.com/rota".to_string(),
+                    status_code: 404,
+                    links: 2,
+                }],
+                links_to_redirects: 1,
+                links_to_404: 2,
+            }),
+            cwv: Some(CwvSection {
+                origins: vec![crate::crux::CruxRecord {
+                    level: "origin".to_string(),
+                    origin: "https://example.com".to_string(),
+                    url: None,
+                    lcp_p75_ms: Some(2200),
+                    inp_p75_ms: Some(180),
+                    cls_p75: Some(0.05),
+                    collection_start: Some("2026-11-04".to_string()),
+                    collection_end: Some("2026-12-01".to_string()),
+                    cached: true,
+                }],
+                pagespeed_pages: 8,
+                pagespeed_avg: Some(82.0),
+            }),
+            structured_data: Some(StructuredDataSection {
+                audited_pages: 10,
+                invalid_json_ld_pages: 1,
+                incomplete_schema_pages: 2,
+                missing_author_pages: 1,
+                missing_freshness_pages: 3,
+                faq_without_schema_pages: 0,
+            }),
+            security: Some(SecuritySection {
+                headers: vec![CheckStatusRow {
+                    id: "hsts_header".to_string(),
+                    failing_pages: 2,
+                }],
+                compliance: vec![CheckStatusRow {
+                    id: "privacy_policy_available".to_string(),
+                    failing_pages: 0,
+                }],
+            }),
+            all_issues: vec![
+                SeoIssueCount {
+                    id: "missing_title".to_string(),
+                    category: "meta".to_string(),
+                    severity: "error".to_string(),
+                    occurrences: 2,
+                    impact_score: 6,
+                    message: "Falta el título".to_string(),
+                    guidance: "Añade un <title> único de 30-65 caracteres.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                },
+                SeoIssueCount {
+                    id: "img_no_alt".to_string(),
+                    category: "accessibility".to_string(),
+                    severity: "warning".to_string(),
+                    occurrences: 5,
+                    impact_score: 10,
+                    message: "Imágenes sin alt".to_string(),
+                    guidance: "Añade alt descriptivo.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                },
+            ],
+            snapshot_diff: Some(SnapshotDiffSection {
+                before_time: "2026-11-25".to_string(),
+                after_time: "2026-12-01".to_string(),
+                new_count: 2,
+                removed_count: 1,
+                changed_count: 3,
+                unchanged_count: 4,
+                new_urls: vec!["https://example.com/nueva".to_string()],
+                removed_urls: vec!["https://example.com/vieja".to_string()],
+                changed_urls: vec!["https://example.com/cambiada".to_string()],
+            }),
         }
     }
 
@@ -1050,6 +1540,20 @@ mod tests {
             "Resumen",
             "unknown locale falls back to es"
         );
+    }
+
+    #[test]
+    fn test_cwv_verdicts_follow_t31_thresholds() {
+        let s = strings("es");
+        assert_eq!(cwv_verdict_lcp(2400, &s), "Bueno");
+        assert_eq!(cwv_verdict_lcp(3000, &s), "Necesita mejora");
+        assert_eq!(cwv_verdict_lcp(4500, &s), "Pobre");
+        assert_eq!(cwv_verdict_inp(150, &s), "Bueno");
+        assert_eq!(cwv_verdict_inp(300, &s), "Necesita mejora");
+        assert_eq!(cwv_verdict_inp(600, &s), "Pobre");
+        assert_eq!(cwv_verdict_cls(0.05, &s), "Bueno");
+        assert_eq!(cwv_verdict_cls(0.15, &s), "Necesita mejora");
+        assert_eq!(cwv_verdict_cls(0.3, &s), "Pobre");
     }
 
     #[test]

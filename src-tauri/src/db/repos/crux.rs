@@ -40,4 +40,46 @@ impl<'a> CrawlRepo<'a> {
         )?;
         Ok(())
     }
+
+    /// CWV summary for the report (F2-T02): the fresh cached CrUX record
+    /// of every distinct origin of the project's crawled pages, plus the
+    /// stored lab PageSpeed aggregate (pages with a score + average).
+    /// Origins without a fresh cached record are simply absent — the
+    /// export never calls the CrUX API, so no live data means the section
+    /// reports "No configurado" instead of inventing numbers.
+    pub fn get_cwv_summary(
+        &self,
+        project_id: &str,
+    ) -> Result<(Vec<CruxRecord>, u32, Option<f64>), AppError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT
+               CASE WHEN instr(substr(url, instr(url, '://') + 3), '/') > 0
+                    THEN substr(url, 1, instr(url, '://') + 2
+                         + instr(substr(url, instr(url, '://') + 3), '/') - 1)
+                    ELSE url END
+             FROM crawled_pages
+             WHERE project_id = ?1 AND url LIKE '%://%'",
+        )?;
+        let raw_origins: Vec<String> = stmt
+            .query_map(params![project_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        let mut origins = Vec::new();
+        for raw in raw_origins {
+            // Validates the SQL-derived origin (scheme + host, no path);
+            // malformed rows are skipped instead of breaking the report.
+            if let Ok(origin) = crate::crux::origin_of(&raw) {
+                if let Some(record) = self.get_cached_crux(&origin)? {
+                    origins.push(record);
+                }
+            }
+        }
+        let (pages, avg): (i64, Option<f64>) = self.conn.query_row(
+            "SELECT COUNT(*), AVG(pagespeed_score) FROM crawled_pages
+             WHERE project_id = ?1 AND pagespeed_score IS NOT NULL",
+            params![project_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((origins, pages as u32, avg))
+    }
 }

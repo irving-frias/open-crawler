@@ -2886,4 +2886,103 @@ mod tests {
         assert_eq!(limited.len(), 2);
         assert_eq!(limited[1].url, "https://x.com/c");
     }
+    #[test]
+    fn test_all_issue_counts_lists_every_check_beyond_top_15() {
+        let repo = test_repo();
+        let mut pg = page("pg1", "https://x.com/a", Some("T"), 200, true);
+        pg.seo_score = Some(80.0);
+        repo.save_results_batch(&[pg]).unwrap();
+        // 20 distinct failing checks: the overview caps at 15, the annex
+        // (F2-T06) must list all 20, ordered by impact.
+        let mut sql = String::from(
+            "INSERT INTO seo_check_issues (page_id, project_id, category, severity, check_id, message, guidance) VALUES ",
+        );
+        for i in 0..20 {
+            if i > 0 {
+                sql.push_str(", ");
+            }
+            sql.push_str(&format!(
+                "('pg1', 'p1', 'meta', 'error', 'check_{i:02}', 'm', 'g')"
+            ));
+        }
+        repo.conn.execute_batch(&sql).unwrap();
+
+        let overview = repo.get_seo_overview("p1").unwrap();
+        assert_eq!(overview.top_issues.len(), 15, "overview stays capped at 15");
+        let all = repo.get_all_issue_counts("p1").unwrap();
+        assert_eq!(all.len(), 20);
+        assert_eq!(all[0].impact_score, 3);
+        assert_eq!(all[0].occurrences, 1);
+    }
+
+    #[test]
+    fn test_failing_check_counts_and_category_gate() {
+        let repo = test_repo();
+        let mut pg = page("pg1", "https://x.com/a", Some("T"), 200, true);
+        pg.seo_score = Some(80.0);
+        repo.save_results_batch(&[pg]).unwrap();
+        repo.conn
+            .execute_batch(
+                "INSERT INTO seo_category_scores (page_id, project_id, category, score)
+                 VALUES ('pg1', 'p1', 'sxo', 80.0), ('pg1', 'p1', 'security', 70.0);
+                 INSERT INTO seo_check_issues (page_id, project_id, category, severity, check_id, message, guidance)
+                 VALUES ('pg1', 'p1', 'sxo', 'error', 'json_ld_valid', 'm', 'g'),
+                        ('pg1', 'p1', 'security', 'warning', 'hsts_header', 'm', 'g');",
+            )
+            .unwrap();
+
+        let counts = repo
+            .get_failing_check_counts(
+                "p1",
+                &["json_ld_valid", "hsts_header", "schema_completeness"],
+            )
+            .unwrap();
+        assert_eq!(counts.len(), 2, "ids without failures are absent (0 pages)");
+        assert!(counts
+            .iter()
+            .any(|(id, n)| id == "json_ld_valid" && *n == 1));
+        assert!(counts.iter().any(|(id, n)| id == "hsts_header" && *n == 1));
+        assert!(repo.has_category_scores("p1", &["sxo"]).unwrap());
+        assert!(repo
+            .has_category_scores("p1", &["security", "compliance"])
+            .unwrap());
+        assert!(!repo.has_category_scores("p1", &["compliance"]).unwrap());
+        assert!(!repo.has_category_scores("p1", &[]).unwrap());
+    }
+
+    #[test]
+    fn test_cwv_summary_uses_cached_origins_and_pagespeed() {
+        let repo = test_repo();
+        let mut a = page("pg1", "https://example.com/a", Some("T"), 200, true);
+        a.seo_score = Some(80.0);
+        a.pagespeed_score = Some(80.0);
+        let mut b = page("pg2", "https://example.com/b", Some("T"), 200, true);
+        b.seo_score = Some(90.0);
+        b.pagespeed_score = Some(90.0);
+        // A second origin with no cached record must simply be absent.
+        let mut c = page("pg3", "https://other.dev/c", Some("T"), 200, true);
+        c.seo_score = Some(70.0);
+        repo.save_results_batch(&[a, b, c]).unwrap();
+        let record = serde_json::json!({
+            "level": "origin",
+            "origin": "https://example.com",
+            "lcp_p75_ms": 2200,
+            "inp_p75_ms": 180,
+            "cls_p75": 0.05,
+            "collection_start": "2026-11-04",
+            "collection_end": "2026-12-01",
+        });
+        repo.save_crux(
+            "https://example.com",
+            &serde_json::from_value(record).unwrap(),
+        )
+        .unwrap();
+
+        let (origins, pages, avg) = repo.get_cwv_summary("p1").unwrap();
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[0].origin, "https://example.com");
+        assert_eq!(origins[0].lcp_p75_ms, Some(2200));
+        assert_eq!(pages, 2);
+        assert!((avg.unwrap() - 85.0).abs() < f64::EPSILON);
+    }
 }

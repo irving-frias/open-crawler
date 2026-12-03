@@ -847,6 +847,129 @@ impl<'a> CrawlRepo<'a> {
         })
     }
 
+    /// Every failing check of the project (F2-T06 annex): the same
+    /// aggregation as the overview's top issues, but without the `LIMIT 15`
+    /// — the annex must list them all. Examples are omitted on purpose
+    /// (the annex is a compact table; the work list carries the detail).
+    pub fn get_all_issue_counts(&self, project_id: &str) -> Result<Vec<SeoIssueCount>, AppError> {
+        type IssueCountRow = (
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+        );
+        let mut stmt = self.conn.prepare(
+            "SELECT category, severity, check_id, COUNT(*),
+                    COUNT(*) * CASE severity WHEN 'error' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END,
+                    MAX(message), MAX(guidance), MAX(evidence)
+             FROM seo_check_issues
+             WHERE project_id = ?1
+             GROUP BY category, severity, check_id
+             ORDER BY 5 DESC, 4 DESC",
+        )?;
+        let rows: Vec<IssueCountRow> = stmt
+            .query_map(params![project_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    category,
+                    severity,
+                    check_id,
+                    occurrences,
+                    impact_score,
+                    message,
+                    guidance,
+                    evidence,
+                )| {
+                    SeoIssueCount {
+                        id: check_id,
+                        category,
+                        severity,
+                        occurrences: occurrences as u32,
+                        impact_score: impact_score as u32,
+                        message,
+                        guidance,
+                        evidence,
+                        examples: Vec::new(),
+                    }
+                },
+            )
+            .collect())
+    }
+
+    /// Failing-page counts for the given check ids (F2-T03/F2-T04): one
+    /// row per id that has at least one failure; ids without failures are
+    /// absent (0 failing pages). Only failed checks are stored in
+    /// `seo_check_issues`, so absence means "passes everywhere" — never
+    /// "never checked" (that is what `has_category_scores` is for).
+    pub fn get_failing_check_counts(
+        &self,
+        project_id: &str,
+        check_ids: &[&str],
+    ) -> Result<Vec<(String, u32)>, AppError> {
+        if check_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = check_ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT check_id, COUNT(*) FROM seo_check_issues
+             WHERE project_id = ?1 AND check_id IN ({placeholders})
+             GROUP BY check_id"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut params_vec: Vec<&dyn rusqlite::types::ToSql> = vec![&project_id];
+        for id in check_ids {
+            params_vec.push(id);
+        }
+        let rows: Vec<(String, i64)> = stmt
+            .query_map(&params_vec[..], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().map(|(id, n)| (id, n as u32)).collect())
+    }
+
+    /// True when the audit stored category scores for any of the given
+    /// categories (F2-T03/F2-T04 "No configurado" gate): it tells "the
+    /// checks ran" apart from "every check passed" (which leaves no rows
+    /// in `seo_check_issues` at all).
+    pub fn has_category_scores(
+        &self,
+        project_id: &str,
+        categories: &[&str],
+    ) -> Result<bool, AppError> {
+        if categories.is_empty() {
+            return Ok(false);
+        }
+        let placeholders = categories.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT COUNT(*) FROM seo_category_scores
+             WHERE project_id = ?1 AND category IN ({placeholders})"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut params_vec: Vec<&dyn rusqlite::types::ToSql> = vec![&project_id];
+        for cat in categories {
+            params_vec.push(cat);
+        }
+        let count: i64 = stmt.query_row(&params_vec[..], |row| row.get(0))?;
+        Ok(count > 0)
+    }
+
     /// Site Health Score (E1.3 / M-06): the share of audited pages with no
     /// error-severity failed check, plus the per-snapshot history. Current
     /// counts come from the normalized `seo_check_issues` table (failed

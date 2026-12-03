@@ -99,6 +99,35 @@ struct HtmlStrings {
     sev_info: &'static str,
     grade_word: &'static str,
     count_label: &'static str,
+    // Fase 2 sections.
+    worklist_note: &'static str,
+    internal_linking: &'static str,
+    orphans_label: &'static str,
+    depth_label: &'static str,
+    avg_short: &'static str,
+    max_label: &'static str,
+    unreachable_label: &'static str,
+    pagerank_label: &'static str,
+    broken_label: &'static str,
+    links_label: &'static str,
+    cwv: &'static str,
+    cwv_field: &'static str,
+    cwv_lab: &'static str,
+    structured: &'static str,
+    security_title: &'static str,
+    annex: &'static str,
+    snapshot_diff: &'static str,
+    new_label: &'static str,
+    removed_label: &'static str,
+    changed_label: &'static str,
+    unchanged_label: &'static str,
+    verdict_good: &'static str,
+    verdict_needs_improvement: &'static str,
+    verdict_poor: &'static str,
+    category_label: &'static str,
+    message_label: &'static str,
+    severity_header: &'static str,
+    status_label: &'static str,
 }
 
 fn strings(locale: &str) -> HtmlStrings {
@@ -137,6 +166,35 @@ fn strings(locale: &str) -> HtmlStrings {
             sev_info: "INFO",
             grade_word: "Grade",
             count_label: "Pages",
+            worklist_note:
+                "Ordered by impact: affected pages × severity weight (error 3, warning 2, info 1).",
+            internal_linking: "Internal linking",
+            orphans_label: "Orphan pages",
+            depth_label: "Depth",
+            avg_short: "Average",
+            max_label: "Max",
+            unreachable_label: "Unreachable",
+            pagerank_label: "Internal PageRank (top)",
+            broken_label: "Broken internal links",
+            links_label: "Links",
+            cwv: "Core Web Vitals",
+            cwv_field: "Field data (CrUX, 28 days)",
+            cwv_lab: "Lab data (PageSpeed)",
+            structured: "Structured data",
+            security_title: "Security & compliance",
+            annex: "Appendix: all issues",
+            snapshot_diff: "Comparison with the previous snapshot",
+            new_label: "New",
+            removed_label: "Removed",
+            changed_label: "Changed",
+            unchanged_label: "Unchanged",
+            verdict_good: "Good",
+            verdict_needs_improvement: "Needs improvement",
+            verdict_poor: "Poor",
+            category_label: "Category",
+            message_label: "Issue",
+            severity_header: "Severity",
+            status_label: "Status",
         }
     } else {
         HtmlStrings {
@@ -173,6 +231,34 @@ fn strings(locale: &str) -> HtmlStrings {
             sev_info: "INFO",
             grade_word: "Nota",
             count_label: "Páginas",
+            worklist_note: "Ordenada por impacto: páginas afectadas × peso de severidad (error 3, aviso 2, info 1).",
+            internal_linking: "Enlaces internos",
+            orphans_label: "Páginas huérfanas",
+            depth_label: "Profundidad",
+            avg_short: "Media",
+            max_label: "Máx.",
+            unreachable_label: "No alcanzables",
+            pagerank_label: "PageRank interno (top)",
+            broken_label: "Enlaces internos rotos",
+            links_label: "Enlaces",
+            cwv: "Core Web Vitals",
+            cwv_field: "Datos de campo (CrUX, 28 días)",
+            cwv_lab: "Datos de laboratorio (PageSpeed)",
+            structured: "Datos estructurados",
+            security_title: "Seguridad y cumplimiento",
+            annex: "Anexo: todos los issues",
+            snapshot_diff: "Comparativa con el snapshot anterior",
+            new_label: "Nuevas",
+            removed_label: "Eliminadas",
+            changed_label: "Cambiadas",
+            unchanged_label: "Sin cambios",
+            verdict_good: "Bueno",
+            verdict_needs_improvement: "Necesita mejora",
+            verdict_poor: "Pobre",
+            category_label: "Categoría",
+            message_label: "Hallazgo",
+            severity_header: "Severidad",
+            status_label: "Estado",
         }
     }
 }
@@ -220,6 +306,37 @@ fn severity_color(severity: &str) -> &'static str {
         "error" => "#dc2626",
         "warning" => "#8a5a00",
         _ => "#2563eb",
+    }
+}
+
+/// CrUX field-data verdicts (F2-T02, umbrales T31 — same as pdf.rs).
+fn cwv_verdict_lcp(ms: u32, s: &HtmlStrings) -> &str {
+    if ms < 2500 {
+        s.verdict_good
+    } else if ms < 4000 {
+        s.verdict_needs_improvement
+    } else {
+        s.verdict_poor
+    }
+}
+
+fn cwv_verdict_inp(ms: u32, s: &HtmlStrings) -> &str {
+    if ms < 200 {
+        s.verdict_good
+    } else if ms < 500 {
+        s.verdict_needs_improvement
+    } else {
+        s.verdict_poor
+    }
+}
+
+fn cwv_verdict_cls(cls: f64, s: &HtmlStrings) -> &str {
+    if cls < 0.1 {
+        s.verdict_good
+    } else if cls < 0.25 {
+        s.verdict_needs_improvement
+    } else {
+        s.verdict_poor
     }
 }
 
@@ -420,6 +537,12 @@ pub fn render_report_html(data: &ReportData) -> String {
         ("evolucion", s.evolution),
         ("trabajo", s.worklist),
         ("peores-urls", s.worst_urls),
+        ("enlaces-internos", s.internal_linking),
+        ("cwv", s.cwv),
+        ("datos-estructurados", s.structured),
+        ("seguridad", s.security_title),
+        ("comparativa", s.snapshot_diff),
+        ("anexo", s.annex),
     ] {
         out.push_str(&format!("<li><a href=\"#{id}\">{}</a></li>\n", esc(label)));
     }
@@ -560,11 +683,13 @@ pub fn render_report_html(data: &ReportData) -> String {
     }
     out.push_str("</section>\n");
 
-    // ---- Prioritized work list ----
+    // ---- Prioritized work list (F2-T05: severity, pages, impact, guidance,
+    // localized by the frontend — see commands.rs apply_localized_issues) ----
     if data.include_worklist && !data.overview.top_issues.is_empty() {
         out.push_str(&format!(
-            "<section id=\"trabajo\">\n<h2>{}</h2>\n",
-            esc(s.worklist)
+            "<section id=\"trabajo\">\n<h2>{}</h2>\n<p class=\"note\">{}</p>\n",
+            esc(s.worklist),
+            esc(s.worklist_note)
         ));
         for issue in data.overview.top_issues.iter().take(15) {
             let tag = severity_label(&issue.severity, &s);
@@ -616,6 +741,489 @@ pub fn render_report_html(data: &ReportData) -> String {
         out.push_str("</tbody>\n</table>\n</section>\n");
     }
 
+    // ---- Internal linking (F2-T01) ----
+    if let Some(links) = &data.internal_linking {
+        out.push_str(&format!(
+            "<section id=\"enlaces-internos\">\n<h2>{}</h2>\n",
+            esc(s.internal_linking)
+        ));
+        out.push_str(&format!(
+            "<p>{}: {} · {}: {:.1} / {} {} · {}: {}</p>\n",
+            esc(s.orphans_label),
+            links.orphan_count,
+            esc(s.depth_label),
+            links.avg_depth.unwrap_or(0.0),
+            links.max_depth,
+            esc(s.max_label),
+            esc(s.unreachable_label),
+            links.unreachable_pages
+        ));
+        if !links.pagerank_top.is_empty() {
+            out.push_str(&format!(
+                "<h3>{}</h3>\n<table>\n<thead><tr><th>URL</th><th>{}</th><th>{}</th></tr></thead>\n<tbody>\n",
+                esc(s.pagerank_label),
+                esc(s.score_label),
+                esc(s.links_label)
+            ));
+            for ranked in links.pagerank_top.iter().take(5) {
+                out.push_str(&format!(
+                    "<tr><td class=\"url\">{}</td><td>{:.0}</td><td>{}</td></tr>\n",
+                    esc(&ranked.url),
+                    ranked.rank,
+                    ranked.inlinks
+                ));
+            }
+            out.push_str("</tbody>\n</table>\n");
+        }
+        if !links.broken_links.is_empty() {
+            out.push_str(&format!(
+                "<h3>{}</h3>\n<table>\n<thead><tr><th>URL</th><th>{}</th><th>{}</th></tr></thead>\n<tbody>\n",
+                esc(s.broken_label),
+                esc(s.status_label),
+                esc(s.links_label)
+            ));
+            for broken in links.broken_links.iter().take(10) {
+                out.push_str(&format!(
+                    "<tr><td class=\"url\">{}</td><td>{}</td><td>{}</td></tr>\n",
+                    esc(&broken.url),
+                    broken.status_code,
+                    broken.links
+                ));
+            }
+            out.push_str("</tbody>\n</table>\n");
+        }
+        out.push_str(&format!(
+            "<p class=\"muted\">3xx: {} · 404: {}</p>\n</section>\n",
+            links.links_to_redirects, links.links_to_404
+        ));
+    }
+
+    // ---- Core Web Vitals (F2-T02) ----
+    out.push_str(&format!("<section id=\"cwv\">\n<h2>{}</h2>\n", esc(s.cwv)));
+    match &data.cwv {
+        Some(cwv) => {
+            for record in &cwv.origins {
+                out.push_str(&format!("<h3>{}</h3>\n", esc(&record.origin)));
+                out.push_str("<table>\n<tbody>\n");
+                if let Some(lcp) = record.lcp_p75_ms {
+                    out.push_str(&format!(
+                        "<tr><td>LCP p75</td><td>{lcp} ms</td><td>{}</td></tr>\n",
+                        esc(cwv_verdict_lcp(lcp, &s))
+                    ));
+                }
+                if let Some(inp) = record.inp_p75_ms {
+                    out.push_str(&format!(
+                        "<tr><td>INP p75</td><td>{inp} ms</td><td>{}</td></tr>\n",
+                        esc(cwv_verdict_inp(inp, &s))
+                    ));
+                }
+                if let Some(cls) = record.cls_p75 {
+                    out.push_str(&format!(
+                        "<tr><td>CLS p75</td><td>{cls:.2}</td><td>{}</td></tr>\n",
+                        esc(cwv_verdict_cls(cls, &s))
+                    ));
+                }
+                out.push_str("</tbody>\n</table>\n");
+                if let (Some(from), Some(to)) = (&record.collection_start, &record.collection_end) {
+                    out.push_str(&format!(
+                        "<p class=\"note\">{}: {from} → {to}</p>\n",
+                        esc(s.cwv_field)
+                    ));
+                }
+            }
+            if cwv.pagespeed_pages > 0 {
+                out.push_str(&format!(
+                    "<p>{}: {} · {}: {}</p>\n",
+                    esc(s.cwv_lab),
+                    cwv.pagespeed_pages,
+                    esc(s.avg_short),
+                    cwv.pagespeed_avg
+                        .map(|a| format!("{a:.0}"))
+                        .unwrap_or_else(|| "—".to_string())
+                ));
+            }
+        }
+        None => {
+            out.push_str(&format!(
+                "<p class=\"note\">{}</p>\n",
+                esc(s.not_configured)
+            ));
+        }
+    }
+    out.push_str("</section>\n");
+
+    // ---- Structured data (F2-T03) ----
+    out.push_str(&format!(
+        "<section id=\"datos-estructurados\">\n<h2>{}</h2>\n",
+        esc(s.structured)
+    ));
+    match &data.structured_data {
+        Some(sd) => {
+            out.push_str("<table>\n<thead><tr><th>Check</th><th>");
+            out.push_str(&esc(s.pages_label));
+            out.push_str("</th></tr></thead>\n<tbody>\n");
+            for (label, count) in [
+                ("JSON-LD inválido", sd.invalid_json_ld_pages),
+                ("Schema incompleto", sd.incomplete_schema_pages),
+                ("Sin autor", sd.missing_author_pages),
+                ("Sin fechas", sd.missing_freshness_pages),
+                ("FAQ sin schema", sd.faq_without_schema_pages),
+            ] {
+                out.push_str(&format!(
+                    "<tr><td>{}</td><td>{} {} {} {}</td></tr>\n",
+                    esc(label),
+                    count,
+                    esc(s.of_word),
+                    sd.audited_pages,
+                    esc(s.pages_label)
+                ));
+            }
+            out.push_str("</tbody>\n</table>\n");
+        }
+        None => {
+            out.push_str(&format!(
+                "<p class=\"note\">{}</p>\n",
+                esc(s.not_configured)
+            ));
+        }
+    }
+    out.push_str("</section>\n");
+
+    // ---- Security & compliance (F2-T04) ----
+    out.push_str(&format!(
+        "<section id=\"seguridad\">\n<h2>{}</h2>\n",
+        esc(s.security_title)
+    ));
+    match &data.security {
+        Some(sec) => {
+            out.push_str("<table>\n<thead><tr><th>Check</th><th>");
+            out.push_str(&esc(s.pages_label));
+            out.push_str("</th></tr></thead>\n<tbody>\n");
+            for row in sec.headers.iter().chain(sec.compliance.iter()) {
+                out.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td></tr>\n",
+                    esc(&row.id),
+                    row.failing_pages
+                ));
+            }
+            out.push_str("</tbody>\n</table>\n");
+        }
+        None => {
+            out.push_str(&format!(
+                "<p class=\"note\">{}</p>\n",
+                esc(s.not_configured)
+            ));
+        }
+    }
+    out.push_str("</section>\n");
+
+    // ---- Snapshot comparison (F2-T07) ----
+    out.push_str(&format!(
+        "<section id=\"comparativa\">\n<h2>{}</h2>\n",
+        esc(s.snapshot_diff)
+    ));
+    match &data.snapshot_diff {
+        Some(diff) => {
+            out.push_str(&format!(
+                "<p>{} → {}</p>\n<p>{}: {} · {}: {} · {}: {} · {}: {}</p>\n",
+                esc(&diff.before_time),
+                esc(&diff.after_time),
+                esc(s.new_label),
+                diff.new_count,
+                esc(s.removed_label),
+                diff.removed_count,
+                esc(s.changed_label),
+                diff.changed_count,
+                esc(s.unchanged_label),
+                diff.unchanged_count
+            ));
+            for (label, urls) in [
+                (s.new_label, &diff.new_urls),
+                (s.removed_label, &diff.removed_urls),
+                (s.changed_label, &diff.changed_urls),
+            ] {
+                if !urls.is_empty() {
+                    out.push_str(&format!("<h3>{}</h3>\n<ul>\n", esc(label)));
+                    for url in urls {
+                        out.push_str(&format!("<li class=\"url\">{}</li>\n", esc(url)));
+                    }
+                    out.push_str("</ul>\n");
+                }
+            }
+        }
+        None => {
+            out.push_str(&format!(
+                "<p class=\"note\">{}</p>\n",
+                esc(s.not_configured)
+            ));
+        }
+    }
+    out.push_str("</section>\n");
+
+    // ---- Appendix: all issues (F2-T06) ----
+    if data.include_worklist && !data.all_issues.is_empty() {
+        out.push_str(&format!(
+            "<section id=\"anexo\">\n<h2>{}</h2>\n<table>\n<thead><tr><th>Check</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead>\n<tbody>\n",
+            esc(s.annex),
+            esc(s.severity_header),
+            esc(s.category_label),
+            esc(s.pages_label),
+            esc(s.impact_label),
+            esc(s.message_label)
+        ));
+        for issue in &data.all_issues {
+            let tag = severity_label(&issue.severity, &s);
+            let color = severity_color(&issue.severity);
+            out.push_str(&format!(
+                "<tr><td>{}</td><td style=\"color: {color}; font-weight: bold\">{tag}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                esc(&issue.id),
+                esc(&issue.category),
+                issue.occurrences,
+                issue.impact_score,
+                esc(&issue.message)
+            ));
+        }
+        out.push_str("</tbody>\n</table>\n</section>\n");
+    }
+
     out.push_str("</body>\n</html>\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pdf::{
+        CheckStatusRow, CwvSection, ReportData, SecuritySection, SnapshotDiffSection,
+        StructuredDataSection,
+    };
+    use super::*;
+    use crate::models::{
+        GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview, WorstPage,
+    };
+
+    fn fixture() -> ReportData {
+        ReportData {
+            project_name: "Mi Sitio".to_string(),
+            crawl_date: "2026-12-01".to_string(),
+            locale: "es".to_string(),
+            agency_name: Some("Agencia Demo".to_string()),
+            agency_color: Some("#2563eb".to_string()),
+            logo_bytes: None,
+            health: HealthScore {
+                score: Some(82.5),
+                band: Some("good".to_string()),
+                total_pages: 10,
+                clean_pages: 7,
+                pages_with_errors: 2,
+                pages_with_warnings_only: 1,
+                history: vec![
+                    HealthPoint {
+                        snapshot_time: "2026-11-25T00:00:00Z".to_string(),
+                        score: Some(78.0),
+                    },
+                    HealthPoint {
+                        snapshot_time: "2026-12-01T00:00:00Z".to_string(),
+                        score: Some(80.0),
+                    },
+                ],
+            },
+            overview: SeoOverview {
+                audited_pages: 10,
+                total_pages: 12,
+                avg_score: Some(74.2),
+                avg_grade: Some("C".to_string()),
+                grade_distribution: vec![GradeCount {
+                    grade: "A".to_string(),
+                    count: 3,
+                }],
+                category_averages: vec![SeoCategoryAvg {
+                    category: "meta".to_string(),
+                    avg_score: 80.0,
+                    pages: 10,
+                }],
+                top_issues: vec![SeoIssueCount {
+                    id: "missing_title".to_string(),
+                    category: "meta".to_string(),
+                    severity: "error".to_string(),
+                    occurrences: 2,
+                    impact_score: 6,
+                    message: "Falta el título".to_string(),
+                    guidance: "Añade un <title> único.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                }],
+                total_fixes: 2,
+                link_checks: Vec::new(),
+                link_score: None,
+                link_grade: None,
+            },
+            worst_pages: vec![WorstPage {
+                url: "https://example.com/mala".to_string(),
+                score: 42.0,
+                errors: 3,
+            }],
+            include_summary: true,
+            include_worklist: true,
+            include_top_urls: true,
+            internal_linking: Some(crate::models::link_analysis::InternalLinking {
+                total_internal_links: 42,
+                urls_with_inlinks: 9,
+                orphan_count: 1,
+                orphans: vec![crate::models::link_analysis::OrphanPage {
+                    url: "https://example.com/huerfana".to_string(),
+                    score: Some(55.0),
+                    status_code: Some(200),
+                }],
+                avg_depth: Some(1.8),
+                max_depth: 3,
+                unreachable_pages: 1,
+                depth_distribution: vec![],
+                pagerank_top: vec![crate::models::link_analysis::RankedUrl {
+                    url: "https://example.com/".to_string(),
+                    rank: 100.0,
+                    inlinks: 8,
+                }],
+                pagerank_bottom: vec![],
+                generic_anchors: vec![],
+                broken_links: vec![crate::models::link_analysis::BrokenInternalLink {
+                    url: "https://example.com/rota".to_string(),
+                    status_code: 404,
+                    links: 2,
+                }],
+                links_to_redirects: 1,
+                links_to_404: 2,
+            }),
+            cwv: Some(CwvSection {
+                origins: vec![crate::crux::CruxRecord {
+                    level: "origin".to_string(),
+                    origin: "https://example.com".to_string(),
+                    url: None,
+                    lcp_p75_ms: Some(2200),
+                    inp_p75_ms: Some(180),
+                    cls_p75: Some(0.05),
+                    collection_start: Some("2026-11-04".to_string()),
+                    collection_end: Some("2026-12-01".to_string()),
+                    cached: true,
+                }],
+                pagespeed_pages: 8,
+                pagespeed_avg: Some(82.0),
+            }),
+            structured_data: Some(StructuredDataSection {
+                audited_pages: 10,
+                invalid_json_ld_pages: 1,
+                incomplete_schema_pages: 2,
+                missing_author_pages: 1,
+                missing_freshness_pages: 3,
+                faq_without_schema_pages: 0,
+            }),
+            security: Some(SecuritySection {
+                headers: vec![CheckStatusRow {
+                    id: "hsts_header".to_string(),
+                    failing_pages: 2,
+                }],
+                compliance: vec![CheckStatusRow {
+                    id: "privacy_policy_available".to_string(),
+                    failing_pages: 0,
+                }],
+            }),
+            all_issues: vec![
+                SeoIssueCount {
+                    id: "missing_title".to_string(),
+                    category: "meta".to_string(),
+                    severity: "error".to_string(),
+                    occurrences: 2,
+                    impact_score: 6,
+                    message: "Falta el título".to_string(),
+                    guidance: "Añade un <title> único.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                },
+                SeoIssueCount {
+                    id: "img_no_alt".to_string(),
+                    category: "accessibility".to_string(),
+                    severity: "warning".to_string(),
+                    occurrences: 5,
+                    impact_score: 10,
+                    message: "Imágenes sin alt".to_string(),
+                    guidance: "Añade alt descriptivo.".to_string(),
+                    evidence: None,
+                    examples: Vec::new(),
+                },
+            ],
+            snapshot_diff: Some(SnapshotDiffSection {
+                before_time: "2026-11-25".to_string(),
+                after_time: "2026-12-01".to_string(),
+                new_count: 2,
+                removed_count: 1,
+                changed_count: 3,
+                unchanged_count: 4,
+                new_urls: vec!["https://example.com/nueva".to_string()],
+                removed_urls: vec!["https://example.com/vieja".to_string()],
+                changed_urls: vec!["https://example.com/cambiada".to_string()],
+            }),
+        }
+    }
+
+    #[test]
+    fn test_render_includes_f2_sections() {
+        let html = render_report_html(&fixture());
+        for id in [
+            "enlaces-internos",
+            "cwv",
+            "datos-estructurados",
+            "seguridad",
+            "comparativa",
+            "anexo",
+        ] {
+            assert!(
+                html.contains(&format!("id=\"{id}\"")),
+                "missing section #{id}"
+            );
+        }
+        // Internal linking numbers match the fixture (T30 panel parity).
+        assert!(html.contains("Páginas huérfanas: 1"));
+        assert!(html.contains("https://example.com/rota"));
+        // CWV verdicts (T31 thresholds) + lab summary.
+        assert!(html.contains("LCP p75"));
+        assert!(html.contains("Bueno"));
+        assert!(html.contains("Datos de laboratorio (PageSpeed): 8"));
+        // Structured data + security rows.
+        assert!(html.contains("JSON-LD inválido"));
+        assert!(html.contains("hsts_header"));
+        // Snapshot diff counts + sample URLs.
+        assert!(html.contains("Nuevas: 2"));
+        assert!(html.contains("https://example.com/nueva"));
+        // Annex lists issues beyond the top-15 work list.
+        assert!(html.contains("img_no_alt"));
+        // F2-T05: the work-list note explains the impact ordering.
+        assert!(html.contains("Ordenada por impacto"));
+    }
+
+    #[test]
+    fn test_render_reports_not_configured_without_f2_data() {
+        let mut data = fixture();
+        data.internal_linking = None;
+        data.cwv = None;
+        data.structured_data = None;
+        data.security = None;
+        data.snapshot_diff = None;
+        data.all_issues = Vec::new();
+        let html = render_report_html(&data);
+        // Four sections report "No configurado" (CWV, structured, security,
+        // snapshot diff); internal linking and the annex are omitted.
+        assert_eq!(html.matches("No configurado").count(), 4);
+        assert!(!html.contains("id=\"enlaces-internos\""));
+        assert!(!html.contains("id=\"anexo\""));
+    }
+
+    #[test]
+    fn test_cwv_verdicts_follow_t31_thresholds() {
+        let s = strings("es");
+        assert_eq!(cwv_verdict_lcp(2400, &s), "Bueno");
+        assert_eq!(cwv_verdict_lcp(3000, &s), "Necesita mejora");
+        assert_eq!(cwv_verdict_lcp(4500, &s), "Pobre");
+        assert_eq!(cwv_verdict_inp(150, &s), "Bueno");
+        assert_eq!(cwv_verdict_cls(0.05, &s), "Bueno");
+        assert_eq!(cwv_verdict_cls(0.3, &s), "Pobre");
+    }
 }

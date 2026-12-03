@@ -16,7 +16,10 @@ use crate::features::with_repo_arc;
 use crate::models::SeoOverview;
 use crate::AppState;
 
-use super::pdf::{build_report_pdf, ReportData};
+use super::pdf::{
+    build_report_pdf, CheckStatusRow, CwvSection, ReportData, SecuritySection, SnapshotDiffSection,
+    StructuredDataSection,
+};
 
 /// Sections the user toggled in the export dialog (mirrors the frontend
 /// `ReportOptions`: snake_case field names, as sent by the invoke call).
@@ -115,6 +118,121 @@ pub(crate) async fn export_report_pdf_inner(
             .last()
             .map(|p| p.snapshot_time.chars().take(10).collect::<String>())
             .unwrap_or_else(|| project.updated_at.chars().take(10).collect());
+
+        // ---- Fase 2 sections (all gathered from stored data; nothing here
+        // calls an external API or re-parses HTML) ----
+        // F2-T01: internal linking graph (orphans, depth, PageRank, broken).
+        let internal_linking = if overview.total_pages > 0 {
+            Some(repo.get_internal_linking(&project_id)?)
+        } else {
+            None
+        };
+        // F2-T02: cached CrUX field data per origin + stored lab summary.
+        let (cwv_origins, pagespeed_pages, pagespeed_avg) = repo.get_cwv_summary(&project_id)?;
+        let cwv = if !cwv_origins.is_empty() || pagespeed_pages > 0 {
+            Some(CwvSection {
+                origins: cwv_origins,
+                pagespeed_pages,
+                pagespeed_avg,
+            })
+        } else {
+            None
+        };
+        // F2-T03: structured data from the schema checks in main. The
+        // finer T22 detail is not in main yet (see pdf.rs).
+        const SCHEMA_CHECKS: [&str; 5] = [
+            "json_ld_valid",
+            "schema_completeness",
+            "author_schema",
+            "freshness_dates",
+            "faq_accordion_without_schema",
+        ];
+        let structured_data = if repo.has_category_scores(&project_id, &["sxo"])? {
+            let counts = repo.get_failing_check_counts(&project_id, &SCHEMA_CHECKS)?;
+            let failing = |id: &str| {
+                counts
+                    .iter()
+                    .find(|(c, _)| c == id)
+                    .map(|(_, n)| *n)
+                    .unwrap_or(0)
+            };
+            Some(StructuredDataSection {
+                audited_pages: overview.audited_pages,
+                invalid_json_ld_pages: failing("json_ld_valid"),
+                incomplete_schema_pages: failing("schema_completeness"),
+                missing_author_pages: failing("author_schema"),
+                missing_freshness_pages: failing("freshness_dates"),
+                faq_without_schema_pages: failing("faq_accordion_without_schema"),
+            })
+        } else {
+            None
+        };
+        // F2-T04: security headers (6) + compliance (3), failing counts.
+        const SECURITY_CHECKS: [&str; 6] = [
+            "hsts_header",
+            "x_content_type_options",
+            "x_frame_options",
+            "content_security_policy",
+            "referrer_policy",
+            "permissions_policy",
+        ];
+        const COMPLIANCE_CHECKS: [&str; 3] = [
+            "privacy_policy_available",
+            "cookie_consent_banner",
+            "data_protection_schema",
+        ];
+        let security = if repo.has_category_scores(&project_id, &["security", "compliance"])? {
+            let mut all_ids = Vec::with_capacity(9);
+            all_ids.extend_from_slice(&SECURITY_CHECKS);
+            all_ids.extend_from_slice(&COMPLIANCE_CHECKS);
+            let counts = repo.get_failing_check_counts(&project_id, &all_ids)?;
+            let row = |id: &str| CheckStatusRow {
+                id: id.to_string(),
+                failing_pages: counts
+                    .iter()
+                    .find(|(c, _)| c == id)
+                    .map(|(_, n)| *n)
+                    .unwrap_or(0),
+            };
+            Some(SecuritySection {
+                headers: SECURITY_CHECKS.iter().map(|id| row(id)).collect(),
+                compliance: COMPLIANCE_CHECKS.iter().map(|id| row(id)).collect(),
+            })
+        } else {
+            None
+        };
+        // F2-T06: every failing check for the annex (not just the top 15).
+        let all_issues = if include_worklist {
+            repo.get_all_issue_counts(&project_id)?
+        } else {
+            Vec::new()
+        };
+        // F2-T07: latest two snapshots, new/removed/changed (10-URL samples).
+        let snapshot_diff = {
+            let snapshots = repo.list_crawl_snapshots(&project_id)?;
+            if snapshots.len() >= 2 {
+                let (after, before) = (&snapshots[0], &snapshots[1]);
+                let new = repo.compare_crawl_snapshots_page(&before.id, &after.id, "new", 1, 10)?;
+                let removed =
+                    repo.compare_crawl_snapshots_page(&before.id, &after.id, "removed", 1, 10)?;
+                let changed =
+                    repo.compare_crawl_snapshots_page(&before.id, &after.id, "changed", 1, 10)?;
+                Some(SnapshotDiffSection {
+                    before_time: before.snapshot_time.chars().take(10).collect(),
+                    after_time: after.snapshot_time.chars().take(10).collect(),
+                    new_count: new.total,
+                    removed_count: removed.total,
+                    changed_count: changed.total,
+                    unchanged_count: changed.unchanged_count,
+                    new_urls: new.new_urls,
+                    removed_urls: removed.removed_urls,
+                    changed_urls: changed.changed_urls.iter().map(|c| c.url.clone()).collect(),
+                })
+            } else {
+                None
+            }
+        };
+
         Ok(ReportData {
             project_name: project.name,
             crawl_date,
@@ -128,6 +246,12 @@ pub(crate) async fn export_report_pdf_inner(
             include_summary,
             include_worklist,
             include_top_urls,
+            internal_linking,
+            cwv,
+            structured_data,
+            security,
+            all_issues,
+            snapshot_diff,
         })
     })
     .await?;
