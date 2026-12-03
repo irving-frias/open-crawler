@@ -19,7 +19,7 @@ El spike F0-T02 investigó tres enfoques (evidencia en `TASKS_PDF_REPORT.md`):
    marcado de contenido (`BMC`/`BDC`/`EMC`, `serialize.rs:669-680`) y las
    properties son `Vec<DictItem>` (`ops.rs:374-377`), así que un MCID se
    puede pasar. Pero `PdfDocument` es de alto nivel (`{metadata, resources,
-   bookmarks, pages}`, `lib.rs:237-246`) y NO expone el documento lopdf ni
+bookmarks, pages}`, `lib.rs:237-246`) y NO expone el documento lopdf ni
    permite inyectar `StructTreeRoot`, `ParentTree`, `MarkInfo` ni `Lang`.
    lopdf 0.35.0 tampoco tiene helpers de estructura. El post-paso tendría
    que parsear el PDF guardado, asignar MCIDs coherentes por página y
@@ -79,7 +79,7 @@ encuentra navegador, la exportación sigue funcionando con el PDF actual
   `src-tauri/src/features/report/` (o `assets/report/`), módulo
   `chrome_pdf.rs` que lanza Chrome (mismo patrón que `ChromiumFetcher`:
   timeout, `--headless --disable-gpu --no-sandbox
-  --disable-dev-shm-usage`, salida a archivo temporal), y `ReportData` →
+--disable-dev-shm-usage`, salida a archivo temporal), y `ReportData` →
   HTML. `commands.rs` elige renderer según haya Chrome o no.
 - **Lo que NO cambia:** `ReportData` como fuente de datos, `ReportOptions`
   (`locale` + issues localizadas), la marca blanca (agencia, color, logo),

@@ -156,19 +156,19 @@ binario release `open-crawler-mcp` (21 MB) + `perf-baseline`, mismos sitios
 sintéticos 10k/100k y misma configuración (concurrencia 10, `delay_ms` 0).
 Entorno: VM de trabajo (1,5 CPU compartidas, ~8 GB RAM).
 
-| Métrica | 10k (T10) | 10k (2026-12-02) | 100k (T10) | 100k (2026-12-02, parcial) |
-| ------- | --------- | ---------------- | ---------- | -------------------------- |
-| Crawl (tiempo total) | 64,8 s | **55 s** (10.002 págs) | 2059,9 s | interrumpido a las ~27.100 págs fetcheadas (26.506 en DB), ~1.088 s |
-| Págs/s | ~154 | **~182** | ~48,6 | ~31,5 a las 21,6k; **~14 en el último tramo** (21,6k→27,1k en 402 s) |
-| Tamaño .db | 634 MB | **658 MB** (689.709.056 B) | 6,0 GiB | **1,65 GB** a las 26,5k págs (~64 KB/pág) |
-| RSS pico del crawl | n/d | **603 MB** (617.424 KB) | n/d | n/d (el wrapper no llegó a escribirlo) |
-| `get_results` p1 / p100 | n/d | **<1 ms / <1 ms** (mediana de 3) | 138 / 339 ms | n/d |
-| `get_results` búsqueda "pagina" | n/d | **6 ms** | 145.255 ms → 328 ms (T14) | n/d |
-| `count_seo_rows` | n/d | **<1 ms** | 151.973 ms → 7 ms (T14) | n/d |
-| `get_filter_options` | n/d | **16 ms** | 29.288 ms → 18.831 ms (T14) | n/d |
-| `get_page_detail` | n/d | **<1 ms** | n/d | n/d |
-| Comparación entre snapshots | n/d | n/d (necesita 2 snapshots; el crawl fresco crea 1) | n/d | n/d |
-| `compute_seo_clusters` | 8,5 s (T13) | **38,2 s** (0 clusters; ver nota) | 138,6 s (T13) | n/d |
+| Métrica                         | 10k (T10)   | 10k (2026-12-02)                                   | 100k (T10)                  | 100k (2026-12-02, parcial)                                           |
+| ------------------------------- | ----------- | -------------------------------------------------- | --------------------------- | -------------------------------------------------------------------- |
+| Crawl (tiempo total)            | 64,8 s      | **55 s** (10.002 págs)                             | 2059,9 s                    | interrumpido a las ~27.100 págs fetcheadas (26.506 en DB), ~1.088 s  |
+| Págs/s                          | ~154        | **~182**                                           | ~48,6                       | ~31,5 a las 21,6k; **~14 en el último tramo** (21,6k→27,1k en 402 s) |
+| Tamaño .db                      | 634 MB      | **658 MB** (689.709.056 B)                         | 6,0 GiB                     | **1,65 GB** a las 26,5k págs (~64 KB/pág)                            |
+| RSS pico del crawl              | n/d         | **603 MB** (617.424 KB)                            | n/d                         | n/d (el wrapper no llegó a escribirlo)                               |
+| `get_results` p1 / p100         | n/d         | **<1 ms / <1 ms** (mediana de 3)                   | 138 / 339 ms                | n/d                                                                  |
+| `get_results` búsqueda "pagina" | n/d         | **6 ms**                                           | 145.255 ms → 328 ms (T14)   | n/d                                                                  |
+| `count_seo_rows`                | n/d         | **<1 ms**                                          | 151.973 ms → 7 ms (T14)     | n/d                                                                  |
+| `get_filter_options`            | n/d         | **16 ms**                                          | 29.288 ms → 18.831 ms (T14) | n/d                                                                  |
+| `get_page_detail`               | n/d         | **<1 ms**                                          | n/d                         | n/d                                                                  |
+| Comparación entre snapshots     | n/d         | n/d (necesita 2 snapshots; el crawl fresco crea 1) | n/d                         | n/d                                                                  |
+| `compute_seo_clusters`          | 8,5 s (T13) | **38,2 s** (0 clusters; ver nota)                  | 138,6 s (T13)               | n/d                                                                  |
 
 Nota SPK-1 (2026-12-02): el 38,2 s NO es una regresión. La función es
 byte-idéntica a T13 y los datos también (20,0 keywords/pág, 45 distintas);
@@ -225,18 +225,18 @@ Medido con el mismo harness R0 (sitios y configs idénticos), binario release
 con el cambio. El 100k se midió como ventana de 10 min exactos (600 s) por
 `timeout`, no como crawl completo.
 
-| Métrica | R0 | R8 | Cambio |
-| ------- | --- | --- | ------ |
-| Crawl 10k (fetch+guardado) | 48,6 s | **46,2 s** | −5% |
-| Crawl 10k total (con snapshot+duplicados+clusters) | 55,1 s | n/d (mismo post-proceso) | — |
-| 100k, páginas en los primeros 10 min | ~18.600 | **52.297** | **×2,8** |
-| 100k, ritmo medio en la ventana | ~31 págs/s | **~87 págs/s** | ×2,8 |
-| 100k, mejor minuto | 4.876 (81/s) | **13.698 (228/s)** | ×2,8 |
-| 100k, último minuto de la ventana | ~500–1.000 | **4.997 (83/s)** | ×5–10 |
-| DB 10k | 689.709.056 B | 689.336.320 B | ~igual |
-| RSS pico 10k | 603 MB | **656 MB** | +53 MB (lotes mayores + caché 128 MB) |
-| Consultas 10k (mediana de 3) | <1 ms salvo búsqueda 6 ms, filtros 16 ms | **idénticas** (p100 1 ms vs 0 ms, ruido) | sin cambio |
-| Latencia de fetch 100k (mediana) | 5–7 ms | **4–6 ms** | plana |
+| Métrica                                            | R0                                       | R8                                       | Cambio                                |
+| -------------------------------------------------- | ---------------------------------------- | ---------------------------------------- | ------------------------------------- |
+| Crawl 10k (fetch+guardado)                         | 48,6 s                                   | **46,2 s**                               | −5%                                   |
+| Crawl 10k total (con snapshot+duplicados+clusters) | 55,1 s                                   | n/d (mismo post-proceso)                 | —                                     |
+| 100k, páginas en los primeros 10 min               | ~18.600                                  | **52.297**                               | **×2,8**                              |
+| 100k, ritmo medio en la ventana                    | ~31 págs/s                               | **~87 págs/s**                           | ×2,8                                  |
+| 100k, mejor minuto                                 | 4.876 (81/s)                             | **13.698 (228/s)**                       | ×2,8                                  |
+| 100k, último minuto de la ventana                  | ~500–1.000                               | **4.997 (83/s)**                         | ×5–10                                 |
+| DB 10k                                             | 689.709.056 B                            | 689.336.320 B                            | ~igual                                |
+| RSS pico 10k                                       | 603 MB                                   | **656 MB**                               | +53 MB (lotes mayores + caché 128 MB) |
+| Consultas 10k (mediana de 3)                       | <1 ms salvo búsqueda 6 ms, filtros 16 ms | **idénticas** (p100 1 ms vs 0 ms, ruido) | sin cambio                            |
+| Latencia de fetch 100k (mediana)                   | 5–7 ms                                   | **4–6 ms**                               | plana                                 |
 
 Lectura: el lote grande ayuda mucho más a 100k que a 10k (a 10k el ritmo
 ya era alto y los lotes eran de 50 págs; a 100k el temporizador de 2 s
@@ -277,16 +277,16 @@ barrido borró los 10.002 archivos del proyecto 10k (sin filas en la DB
 verificado en la segunda medición: ambos spools intactos (10.002 y
 46.745 archivos) y 100% de filas `file:` en las dos DBs.
 
-| Métrica | R8 | R6 (corrida 1) | R6 (corrida 2) |
-| ------- | --- | --- | --- |
-| Crawl 10k (fetch+guardado) | 46,2 s | 49,7 s | 49,4 s |
-| DB 10k | 689.336.320 B | 684.179.456 B | 683.941.888 B |
-| Spool 10k (archivos en disco) | — | 10.002 archivos | 10.002 archivos, 40 MB |
-| 100k, páginas en los primeros 10 min | 52.297 | 56.800 | 46.985 |
-| 100k, mejor minuto | 13.698 (228/s) | n/d | 13.093 (218/s) |
-| 100k, último minuto de la ventana | 4.997 (83/s) | n/d | 1.685 (28/s) |
-| RSS pico 10k | 656 MB | 651 MB (666.768 KB) | 651 MB (667.012 KB) |
-| Consultas 10k (mediana de 3) | búsqueda 6 ms, filtros 16 ms | **idénticas** (7 ms / 17 ms, ruido) | **idénticas** (6 ms / 15 ms) |
+| Métrica                              | R8                           | R6 (corrida 1)                      | R6 (corrida 2)               |
+| ------------------------------------ | ---------------------------- | ----------------------------------- | ---------------------------- |
+| Crawl 10k (fetch+guardado)           | 46,2 s                       | 49,7 s                              | 49,4 s                       |
+| DB 10k                               | 689.336.320 B                | 684.179.456 B                       | 683.941.888 B                |
+| Spool 10k (archivos en disco)        | —                            | 10.002 archivos                     | 10.002 archivos, 40 MB       |
+| 100k, páginas en los primeros 10 min | 52.297                       | 56.800                              | 46.985                       |
+| 100k, mejor minuto                   | 13.698 (228/s)               | n/d                                 | 13.093 (218/s)               |
+| 100k, último minuto de la ventana    | 4.997 (83/s)                 | n/d                                 | 1.685 (28/s)                 |
+| RSS pico 10k                         | 656 MB                       | 651 MB (666.768 KB)                 | 651 MB (667.012 KB)          |
+| Consultas 10k (mediana de 3)         | búsqueda 6 ms, filtros 16 ms | **idénticas** (7 ms / 17 ms, ruido) | **idénticas** (6 ms / 15 ms) |
 
 Lectura: a 10k R6 es **~7% más lento de forma consistente** (49,4–49,7 s
 vs 46,2 s: la E/S de archivo por página domina cuando la DB aún es
@@ -311,13 +311,13 @@ la lectura reconstruye desde esqueletos + `seo_check_issues` +
 `seo_category_scores` (dual-read legacy). El JSON solo se guarda verbatim
 cuando no parsea como audit actual.
 
-| Métrica | R8 | S2 (corrida A) | S2 (corrida B, tras el fix) |
-|---|---|---|---|
-| 10k crawl | 46,2 s | 48,0 s | 52,2 s |
-| DB 10k | 689 MB | 457 MB | 432 MB |
-| RSS 10k | 656 MB | 627 MB | 566 MB |
-| 100k ventana 10 min | 52.297 págs | 39.800 págs | 38.800 págs |
-| Consultas 10k | search 6 ms, filter_options 16 ms | idénticas | idénticas |
+| Métrica             | R8                                | S2 (corrida A) | S2 (corrida B, tras el fix) |
+| ------------------- | --------------------------------- | -------------- | --------------------------- |
+| 10k crawl           | 46,2 s                            | 48,0 s         | 52,2 s                      |
+| DB 10k              | 689 MB                            | 457 MB         | 432 MB                      |
+| RSS 10k             | 656 MB                            | 627 MB         | 566 MB                      |
+| 100k ventana 10 min | 52.297 págs                       | 39.800 págs    | 38.800 págs                 |
+| Consultas 10k       | search 6 ms, filter_options 16 ms | idénticas      | idénticas                   |
 
 **El ahorro de tamaño es real y grande: −34–37% de DB a 10k** (689 → ~440 MB),
 con las consultas idénticas y el 10k dentro del ruido. **Pero la ventana del
