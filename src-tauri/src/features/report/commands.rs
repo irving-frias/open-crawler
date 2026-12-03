@@ -132,7 +132,24 @@ pub(crate) async fn export_report_pdf_inner(
     })
     .await?;
 
-    let bytes = build_report_pdf(&data);
+    // Fase 1 (ADR-0002): Chrome headless renders the new HTML structure
+    // (tagged PDF + outline); without Chrome — or when it fails — the
+    // printpdf builder keeps the export working with the legacy structure.
+    // The render runs on a blocking thread: Chrome is a subprocess that
+    // takes seconds, and it must not stall the async runtime.
+    let bytes =
+        tokio::task::spawn_blocking(move || {
+            match super::chrome_pdf::render_pdf_via_chrome(&super::html::render_report_html(&data))
+            {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    tracing::warn!("Chrome PDF render failed ({e}); using printpdf fallback");
+                    build_report_pdf(&data)
+                }
+            }
+        })
+        .await
+        .map_err(|e| AppError::Crawl(format!("PDF render task failed: {e}")))?;
     std::fs::write(&file_path, &bytes)?;
     Ok(ReportExportResult { path: file_path })
 }
