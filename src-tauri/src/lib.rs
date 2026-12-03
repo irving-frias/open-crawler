@@ -84,6 +84,17 @@ pub fn open_app_state(db_path: &std::path::Path) -> Result<AppState, crate::erro
     // Run migrations
     crate::db::schema::run_migrations(&conn)?;
 
+    // R6: sweep orphaned HTML spool files (re-crawls, cleanup_orphans,
+    // crashes). Best-effort: a failure here must never block startup.
+    match crate::db::repos::sweep_html_spool(&conn) {
+        Ok(n) if n > 0 => info!(
+            "R6: barrido de spool HTML: {} archivos huérfanos eliminados",
+            n
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("R6: barrido de spool HTML falló (se ignora): {}", e),
+    }
+
     Ok(AppState {
         db: Mutex::new(conn),
         crawls: Arc::new(RwLock::new(HashMap::new())),

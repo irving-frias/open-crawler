@@ -16,6 +16,8 @@ pub mod snapshots;
 
 use rusqlite::types::ToSql;
 use rusqlite::Connection;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
 use crate::{ResultsCacheArc, ResultsCacheKey};
@@ -52,6 +54,206 @@ pub(crate) fn decompress_html_body(encoded: &Option<String>) -> Option<String> {
         .as_ref()
         .and_then(|e| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, e).ok())
         .and_then(|bytes| String::from_utf8(decompress_gzip(&bytes)).ok())
+}
+
+// ==================== R6: spool de html_body a disco ====================
+/// Marker prefix for `html_body` values stored as spool files instead of
+/// gzip+base64 in the DB. The stored value is `file:<project>/<page>.html.gz`,
+/// relative to `<db_dir>/<db_stem>_html_spool`.
+pub(crate) const HTML_BODY_SPOOL_PREFIX: &str = "file:";
+
+/// Spool root for a connection, derived from the main DB file
+/// (`PRAGMA database_list`): `<db_dir>/<db_stem>_html_spool`. The spool
+/// belongs to the DB *file*, not the directory: two DBs in one directory
+/// (e.g. the perf harness, or `--db` next to the app DB) must never share a
+/// spool tree, or one DB's startup sweep would delete the other's files
+/// (found in the R6 measurement: the 100k run swept the 10k run's files).
+/// `None` for in-memory DBs (tests) and bare relative filenames — callers
+/// fall back to the legacy in-DB storage.
+pub(crate) fn spool_root(conn: &Connection) -> Option<PathBuf> {
+    let file: String = conn
+        .query_row(
+            "SELECT file FROM pragma_database_list WHERE name = 'main'",
+            [],
+            |row| row.get(0),
+        )
+        .ok()?;
+    if file.is_empty() {
+        return None;
+    }
+    let path = Path::new(&file);
+    let stem = path.file_stem()?.to_str()?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty())?;
+    Some(parent.join(format!("{stem}_html_spool")))
+}
+
+/// Store an HTML body: spool to disk when possible, legacy gzip+base64
+/// otherwise. Never fails: on any spool error it falls back to legacy.
+pub(crate) fn store_html_body(
+    conn: &Connection,
+    project_id: &str,
+    page_id: &str,
+    html: &Option<String>,
+) -> Option<String> {
+    store_html_body_root(spool_root(conn).as_deref(), project_id, page_id, html)
+}
+
+pub(crate) fn store_html_body_root(
+    spool: Option<&Path>,
+    project_id: &str,
+    page_id: &str,
+    html: &Option<String>,
+) -> Option<String> {
+    let body = html.as_ref()?;
+    let Some(root) = spool else {
+        return compress_html_body(html);
+    };
+    match spool_write(root, project_id, page_id, body) {
+        Ok(rel) => Some(format!("{HTML_BODY_SPOOL_PREFIX}{rel}")),
+        Err(e) => {
+            tracing::warn!(
+                "R6: no se pudo guardar el HTML en el spool ({}); se guarda en la DB",
+                e
+            );
+            compress_html_body(html)
+        }
+    }
+}
+
+fn spool_write(
+    root: &Path,
+    project_id: &str,
+    page_id: &str,
+    html: &str,
+) -> std::io::Result<String> {
+    let dir = root.join(project_id);
+    std::fs::create_dir_all(&dir)?;
+    let final_path = dir.join(format!("{page_id}.html.gz"));
+    let tmp_path = dir.join(format!(".{page_id}.html.gz.tmp-{}", std::process::id()));
+    std::fs::write(&tmp_path, compress_gzip(html.as_bytes()))?;
+    std::fs::rename(&tmp_path, &final_path)?;
+    Ok(format!("{project_id}/{page_id}.html.gz"))
+}
+
+/// Read an `html_body` value: spool files (`file:...`) or legacy gzip+base64.
+/// Missing/corrupt spool files return `None` (never panics).
+pub(crate) fn read_html_body(conn: &Connection, stored: &Option<String>) -> Option<String> {
+    read_html_body_root(spool_root(conn).as_deref(), stored)
+}
+
+pub(crate) fn read_html_body_root(root: Option<&Path>, stored: &Option<String>) -> Option<String> {
+    let value = stored.as_ref()?;
+    let Some(rel) = value.strip_prefix(HTML_BODY_SPOOL_PREFIX) else {
+        // Legacy row: gzip+base64, or raw HTML for very old rows.
+        return decompress_html_body(stored).or(stored.clone());
+    };
+    let path = spool_path(root?, rel)?;
+    let bytes = std::fs::read(path).ok()?;
+    gunzip_to_string(&bytes)
+}
+
+/// Resolve a `file:` reference under the spool root, rejecting anything that
+/// escapes it (crafted DB values must not read arbitrary files).
+fn spool_path(root: &Path, rel: &str) -> Option<PathBuf> {
+    let mut parts = rel.split('/');
+    let project = parts.next()?;
+    let file = parts.next()?;
+    if parts.next().is_some() || project.is_empty() || project == "." || project == ".." {
+        return None;
+    }
+    if !file.ends_with(".html.gz") || file.contains('\\') {
+        return None;
+    }
+    let path = root.join(project).join(file);
+    let canon = path.canonicalize().ok()?;
+    let root_canon = root.canonicalize().ok()?;
+    canon.starts_with(&root_canon).then_some(canon)
+}
+
+fn gunzip_to_string(bytes: &[u8]) -> Option<String> {
+    use std::io::Read;
+    let mut decoder = flate2::read::GzDecoder::new(bytes);
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).ok()?;
+    String::from_utf8(out).ok()
+}
+
+/// Delete spool files with no `crawled_pages` row (best-effort; returns how
+/// many were removed). Runs at startup (`open_app_state`) so orphans left by
+/// re-crawls, `cleanup_orphans` or crashes never accumulate.
+pub(crate) fn sweep_html_spool(conn: &Connection) -> Result<usize, AppError> {
+    let Some(root) = spool_root(conn) else {
+        return Ok(0);
+    };
+    if !root.exists() {
+        return Ok(0);
+    }
+    let mut ids: HashSet<String> = HashSet::new();
+    {
+        let mut stmt = conn.prepare("SELECT id FROM crawled_pages")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for id in rows.flatten() {
+            ids.insert(id);
+        }
+    }
+    let mut deleted = 0;
+    for project in std::fs::read_dir(&root)? {
+        let project = project?;
+        let dir = project.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut keep_dir = false;
+        for file in std::fs::read_dir(&dir)? {
+            let file = file?;
+            let path = file.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            match name.strip_suffix(".html.gz") {
+                Some(id) if ids.contains(id) => keep_dir = true,
+                _ => {
+                    if std::fs::remove_file(&path).is_ok() {
+                        deleted += 1;
+                    }
+                }
+            }
+        }
+        if !keep_dir {
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+    Ok(deleted)
+}
+
+/// In the export snapshot, replace `file:...` html_body refs with the legacy
+/// gzip+base64 value read from the live spool, so the package stays
+/// self-contained (import unchanged). Rows whose spool file is missing get
+/// NULL ("no HTML stored"). Returns how many rows were materialized.
+pub(crate) fn materialize_spooled_html(
+    src_conn: &Connection,
+    dst_conn: &Connection,
+) -> Result<usize, AppError> {
+    let Some(root) = spool_root(src_conn) else {
+        return Ok(0);
+    };
+    let spooled: Vec<(String, String)> = {
+        let mut stmt = dst_conn
+            .prepare("SELECT id, html_body FROM crawled_pages WHERE html_body LIKE 'file:%'")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut done = 0;
+    for (id, stored) in &spooled {
+        let value = read_html_body_root(Some(&root), &Some(stored.clone()));
+        let legacy = compress_html_body(&value);
+        dst_conn.execute(
+            "UPDATE crawled_pages SET html_body = ?1 WHERE id = ?2",
+            rusqlite::params![legacy, id],
+        )?;
+        done += 1;
+    }
+    Ok(done)
 }
 
 pub(crate) fn compress_png(png: &Option<Vec<u8>>) -> Option<Vec<u8>> {
@@ -254,6 +456,151 @@ mod tests {
             response_headers_json: None,
             custom_extractions_json: None,
         }
+    }
+
+    /// File-backed repo (R6 spool needs a real DB path; in-memory DBs fall
+    /// back to legacy storage). Returns the temp dir (keep it alive for the
+    /// test) and the repo.
+    fn test_repo_file() -> (tempfile::TempDir, CrawlRepo<'static>) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = Box::leak(Box::new(
+            Connection::open(dir.path().join("test.db")).unwrap(),
+        ));
+        run_migrations(conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p1', 'P1', datetime('now'), datetime('now'));
+             INSERT INTO crawl_config (id, project_id, seed_urls, created_at) VALUES ('cfg', 'p1', '[]', datetime('now'));",
+        )
+        .unwrap();
+        (dir, CrawlRepo::new(conn, None))
+    }
+
+    #[test]
+    fn test_spool_round_trip() {
+        let (dir, repo) = test_repo_file();
+        let conn = repo.connection();
+        let html = "<html><body><h1>Hola</h1></body></html>".to_string();
+        let stored = store_html_body(conn, "p1", "page1", &Some(html.clone()));
+        let stored = stored.expect("se guarda algo");
+        assert!(stored.starts_with("file:p1/page1.html.gz"), "{stored}");
+        // The spool file exists on disk and the DB value is tiny (a path,
+        // not the base64 blob).
+        assert!(dir.path().join("test_html_spool/p1/page1.html.gz").exists());
+        assert!(stored.len() < 64);
+        assert_eq!(read_html_body(conn, &Some(stored)), Some(html));
+    }
+
+    #[test]
+    fn test_spool_legacy_dual_read() {
+        let (_dir, repo) = test_repo_file();
+        let conn = repo.connection();
+        let html = "<html><body>legacy</body></html>".to_string();
+        // Legacy gzip+base64 row.
+        let legacy = compress_html_body(&Some(html.clone()));
+        assert_eq!(read_html_body(conn, &legacy), Some(html.clone()));
+        // Very old row stored as raw HTML.
+        assert_eq!(read_html_body(conn, &Some(html.clone())), Some(html));
+        // No value at all.
+        assert_eq!(read_html_body(conn, &None), None);
+    }
+
+    #[test]
+    fn test_spool_missing_file_and_traversal() {
+        let (_dir, repo) = test_repo_file();
+        let conn = repo.connection();
+        // Reference to a file that does not exist.
+        assert_eq!(
+            read_html_body(conn, &Some("file:p1/gone.html.gz".to_string())),
+            None
+        );
+        // Traversal attempts must never resolve outside the spool root.
+        assert_eq!(
+            read_html_body(conn, &Some("file:../outside.html.gz".to_string())),
+            None
+        );
+        assert_eq!(
+            read_html_body(conn, &Some("file:p1/../../etc/passwd.html.gz".to_string())),
+            None
+        );
+        assert_eq!(
+            read_html_body(conn, &Some("file:p1/page1.txt".to_string())),
+            None
+        );
+    }
+
+    #[test]
+    fn test_spool_in_memory_falls_back_to_legacy() {
+        let repo = test_repo();
+        let conn = repo.connection();
+        let html = "<html><body>mem</body></html>".to_string();
+        let stored = store_html_body(conn, "p1", "page1", &Some(html.clone()));
+        // No spool root for :memory: -> legacy base64, readable as before.
+        let stored = stored.expect("se guarda algo");
+        assert!(!stored.starts_with("file:"));
+        assert_eq!(read_html_body(conn, &Some(stored)), Some(html));
+    }
+
+    #[test]
+    fn test_sweep_html_spool() {
+        let (dir, repo) = test_repo_file();
+        let conn = repo.connection();
+        // A kept page + two orphans (one stale temp file, one unknown page).
+        repo.save_result(&page("keep", "https://x.com/a", None, 200, true))
+            .unwrap();
+        let spool = dir.path().join("test_html_spool/p1");
+        std::fs::create_dir_all(&spool).unwrap();
+        std::fs::write(spool.join("orphan.html.gz"), b"junk").unwrap();
+        std::fs::write(spool.join(".tmp.html.gz.tmp-1"), b"junk").unwrap();
+        // The kept page was saved with legacy storage? No: file DB -> spool.
+        // Give it an explicit spool file so the sweep has something to keep.
+        let html = "<html><body>keep</body></html>".to_string();
+        let stored = store_html_body(conn, "p1", "keep", &Some(html)).unwrap();
+        assert!(stored.starts_with("file:"));
+        let deleted = sweep_html_spool(conn).unwrap();
+        assert_eq!(deleted, 2);
+        assert!(spool.join("keep.html.gz").exists());
+        assert!(!spool.join("orphan.html.gz").exists());
+        assert!(!spool.join(".tmp.html.gz.tmp-1").exists());
+    }
+
+    #[test]
+    fn test_materialize_spooled_html() {
+        let (dir, repo) = test_repo_file();
+        let src_conn = repo.connection();
+        let html = "<html><body>export</body></html>".to_string();
+        let stored = store_html_body(src_conn, "p1", "page1", &Some(html.clone())).unwrap();
+        // Snapshot copy with the spool ref + a dangling ref.
+        let dst_path = dir.path().join("copy.db");
+        std::fs::copy(dir.path().join("test.db"), &dst_path).unwrap();
+        let dst = Connection::open(&dst_path).unwrap();
+        dst.execute(
+            "INSERT INTO crawled_pages (id, config_id, project_id, url, crawl_timestamp, html_body) VALUES ('page1', 'cfg', 'p1', 'https://x.com/a', datetime('now'), ?1)",
+            rusqlite::params![stored],
+        )
+        .unwrap();
+        dst.execute(
+            "INSERT INTO crawled_pages (id, config_id, project_id, url, crawl_timestamp, html_body) VALUES ('gone', 'cfg', 'p1', 'https://x.com/b', datetime('now'), 'file:p1/gone.html.gz')",
+            [],
+        )
+        .unwrap();
+        let n = materialize_spooled_html(src_conn, &dst).unwrap();
+        assert_eq!(n, 2);
+        let back: Option<String> = dst
+            .query_row(
+                "SELECT html_body FROM crawled_pages WHERE id = 'page1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(decompress_html_body(&back), Some(html));
+        let gone: Option<String> = dst
+            .query_row(
+                "SELECT html_body FROM crawled_pages WHERE id = 'gone'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(gone, None);
     }
 
     fn filter(

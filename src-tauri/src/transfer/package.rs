@@ -11,7 +11,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
 
-use crate::db::repos::CrawlRepo;
+use crate::db::repos::{materialize_spooled_html, CrawlRepo};
 use crate::error::AppError;
 use crate::models::CrawlConfig;
 
@@ -164,6 +164,17 @@ fn export_package_inner(
         }
 
         tx.commit()?;
+    }
+
+    // R6: materialize spooled HTML into the snapshot copy (so the package
+    // stays self-contained); skipped for lightweight exports, where
+    // html_body is already NULL for every row. Must run before the manifest
+    // query below, which measures html_body sizes.
+    if !lightweight {
+        let n = materialize_spooled_html(repo.connection(), &src)?;
+        if n > 0 {
+            info!("R6: {} filas de HTML materializadas en el paquete", n);
+        }
     }
 
     // 3. Project metadata for the manifest.

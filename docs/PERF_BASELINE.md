@@ -252,3 +252,53 @@ caídos tras un reinicio del servicio (relanzados con `--directory`
 absoluto). Logs: `r8-10k-crawl.log`, `r8-10k-queries.log`,
 `r8-100k-window.log`; DBs `perf-10k-r8.db`, `perf-100k-r8.db` (parcial,
 ventana).
+
+## R6. Spool de HTML a disco (2026-12-02) — medido, SIN ganancia fiable
+
+`html_body` sale de `crawled_pages` a archivos gzip en disco
+(`<db_dir>/<db_stem>_html_spool/<project>/<page>.html.gz`, valor
+`file:...` en la DB; lectura dual con el base64 legacy; barrido de
+huérfanos al arranque; el export materializa en la copia). Validación:
+298 tests (6 nuevos), clippy 0, fmt OK.
+
+**Corrección de premisa (medido):** `html_body` legacy es solo **10,3 MB
+de 689 MB (1,5%)** en la DB 10k — las páginas sintéticas son pequeñas
+(~1 KB gzip+base64 por página), no 66 KB como se asumía al diseñar R6.
+El grueso real es **`seo_audit_json`: 296,7 MB (43%)** + `seo_check_issues`
+123,2 MB y sus índices ~71 MB + `page_keywords` 18,6 MB. R6 mueve ~10 MB
+por cada 10k páginas: demasiado poco para mover la aguja, y la E/S de
+archivo por página cuesta más de lo que ahorra a escala pequeña.
+
+**Bug encontrado y corregido antes del push:** la primera versión usaba
+un spool compartido por directorio (`<db_dir>/html_spool/`). El harness
+abre dos DBs en el mismo directorio: al arrancar el crawl 100k, el
+barrido borró los 10.002 archivos del proyecto 10k (sin filas en la DB
+100k). La raíz pasó a ser **por archivo de DB** (`<db_stem>_html_spool/`);
+verificado en la segunda medición: ambos spools intactos (10.002 y
+46.745 archivos) y 100% de filas `file:` en las dos DBs.
+
+| Métrica | R8 | R6 (corrida 1) | R6 (corrida 2) |
+| ------- | --- | --- | --- |
+| Crawl 10k (fetch+guardado) | 46,2 s | 49,7 s | 49,4 s |
+| DB 10k | 689.336.320 B | 684.179.456 B | 683.941.888 B |
+| Spool 10k (archivos en disco) | — | 10.002 archivos | 10.002 archivos, 40 MB |
+| 100k, páginas en los primeros 10 min | 52.297 | 56.800 | 46.985 |
+| 100k, mejor minuto | 13.698 (228/s) | n/d | 13.093 (218/s) |
+| 100k, último minuto de la ventana | 4.997 (83/s) | n/d | 1.685 (28/s) |
+| RSS pico 10k | 656 MB | 651 MB (666.768 KB) | 651 MB (667.012 KB) |
+| Consultas 10k (mediana de 3) | búsqueda 6 ms, filtros 16 ms | **idénticas** (7 ms / 17 ms, ruido) | **idénticas** (6 ms / 15 ms) |
+
+Lectura: a 10k R6 es **~7% más lento de forma consistente** (49,4–49,7 s
+vs 46,2 s: la E/S de archivo por página domina cuando la DB aún es
+pequeña); a 100k la ventana varía 46.985–56.800 entre corridas frente a
+52.297 de R8 — **ruido del entorno, sin mejora fiable** — y la caída del
+ritmo con el tamaño persiste (218/s al inicio → ~28–50/s al final). R6
+NO resuelve el colapso. La palanca real para el tamaño y la escritura
+es S2 (el audit JSON: ya está normalizado en `seo_check_issues`, así
+que guardar el JSON completo por página es el coste a cuestionar).
+**Recomendación: no pushear R6 por rendimiento** (el código es correcto
+y el cambio es inocuo, pero no gana nada medible); decisión pendiente de
+Irving. Logs: `r6-10k-crawl.log`, `r6-10k-queries.log`,
+`r6-100k-window.log` (segunda medición; la primera quedó sobrescrita
+por el re-run del script); DBs `perf-10k-r6.db`, `perf-100k-r6.db`
+(parcial, ventana) + sus spools `<db_stem>_html_spool/`.

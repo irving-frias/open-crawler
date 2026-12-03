@@ -9,8 +9,8 @@ use crate::models::{CrawlConfig, CrawlResult, PageLink, RedirectRecord};
 
 use super::seo::{delete_seo_normalized, save_seo_normalized, save_seo_normalized_batch};
 use super::{
-    compress_html_body, delete_where_id_in, execute_multi_row_insert, row_value_in_groups, sql_box,
-    CrawlRepo, MAX_IN_PAIRS_PER_STATEMENT,
+    delete_where_id_in, execute_multi_row_insert, row_value_in_groups, spool_root, sql_box,
+    store_html_body, store_html_body_root, CrawlRepo, MAX_IN_PAIRS_PER_STATEMENT,
 };
 
 /// Serializes rel tokens to a compact JSON array string (NULL when empty).
@@ -280,7 +280,7 @@ impl<'a> CrawlRepo<'a> {
                 result.html_lang,
                 result.hreflang_json,
                 result.semantic_issues_json,
-                compress_html_body(&result.html_body),
+                store_html_body(self.conn, project_id, &result.id, &result.html_body),
                 result.readability_score,
                 result.content_hash,
                 result.duplicate_group_id,
@@ -412,6 +412,8 @@ impl<'a> CrawlRepo<'a> {
 
         // Multi-row INSERT of the pages themselves (31 columns, chunked so
         // each statement stays under the SQLite bind-parameter limit).
+        // The spool root is resolved once per batch (one PRAGMA), not per row.
+        let spool = spool_root(self.conn);
         let rows: Vec<Vec<Box<dyn rusqlite::types::ToSql>>> = unique
             .iter()
             .map(|result| {
@@ -434,7 +436,12 @@ impl<'a> CrawlRepo<'a> {
                     sql_box(result.html_lang.clone()),
                     sql_box(result.hreflang_json.clone()),
                     sql_box(result.semantic_issues_json.clone()),
-                    sql_box(compress_html_body(&result.html_body)),
+                    sql_box(store_html_body_root(
+                        spool.as_deref(),
+                        &result.project_id,
+                        &result.id,
+                        &result.html_body,
+                    )),
                     sql_box(result.readability_score),
                     sql_box(result.content_hash.clone()),
                     sql_box(result.duplicate_group_id),

@@ -4,7 +4,7 @@ use tracing::info;
 use crate::error::AppError;
 use crate::models::Project;
 
-use super::CrawlRepo;
+use super::{spool_root, CrawlRepo};
 
 impl<'a> CrawlRepo<'a> {
     pub fn create_project(&self, name: &str) -> Result<Project, AppError> {
@@ -173,6 +173,17 @@ impl<'a> CrawlRepo<'a> {
 
         tx.commit()?;
         info!("Deleted project {}", id);
+
+        // R6: the project's spool directory dies with it (best-effort;
+        // leftovers are swept at the next startup).
+        if let Some(root) = spool_root(self.conn) {
+            let dir = root.join(id);
+            if dir.exists() {
+                if let Err(e) = std::fs::remove_dir_all(&dir) {
+                    tracing::warn!("R6: no se pudo borrar el spool del proyecto {}: {}", id, e);
+                }
+            }
+        }
 
         self.invalidate_cache_for_project(id);
 

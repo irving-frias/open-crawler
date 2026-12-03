@@ -1,12 +1,15 @@
 use rusqlite::params;
 use rusqlite::OptionalExtension;
+use std::path::Path;
 
 use crate::error::AppError;
 use crate::models::{CrawlResult, FilterOptions, PageDetail, PageLink};
 use crate::ResultsCacheKey;
 
 use super::crawl::deserialize_rel_tokens;
-use super::{compress_png, decompress_html_body, decompress_png, CrawlRepo};
+use super::{
+    compress_png, decompress_png, read_html_body, read_html_body_root, spool_root, CrawlRepo,
+};
 
 impl<'a> CrawlRepo<'a> {
     #[allow(clippy::too_many_arguments)]
@@ -314,7 +317,10 @@ impl<'a> CrawlRepo<'a> {
         })
     }
 
-    fn row_to_result(row: &rusqlite::Row) -> Result<CrawlResult, rusqlite::Error> {
+    fn row_to_result(
+        row: &rusqlite::Row,
+        spool: Option<&Path>,
+    ) -> Result<CrawlResult, rusqlite::Error> {
         Ok(CrawlResult {
             id: row.get(0)?,
             config_id: row.get(1)?,
@@ -335,7 +341,7 @@ impl<'a> CrawlRepo<'a> {
             html_lang: row.get(15)?,
             hreflang_json: row.get(16)?,
             semantic_issues_json: row.get(17)?,
-            html_body: decompress_html_body(&row.get(18)?),
+            html_body: read_html_body_root(spool, &row.get(18)?),
             readability_score: row.get(19)?,
             content_hash: row.get(20)?,
             duplicate_group_id: row.get(21)?,
@@ -417,11 +423,12 @@ impl<'a> CrawlRepo<'a> {
     }
 
     pub fn get_page_detail(&self, page_id: &str) -> Result<PageDetail, AppError> {
+        let spool = spool_root(self.conn);
         let result = self.conn.query_row(
             "SELECT id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked, redirect_from_url, response_headers_json, custom_extractions_json
              FROM crawled_pages WHERE id = ?1",
             params![page_id],
-                            Self::row_to_result,
+                            |row| Self::row_to_result(row, spool.as_deref()),
         )?;
 
         let mut stmt = self.conn.prepare(
@@ -459,7 +466,7 @@ impl<'a> CrawlRepo<'a> {
             params![page_id],
             |row| row.get(0),
         )?;
-        Ok(decompress_html_body(&html).or(html))
+        Ok(read_html_body(self.conn, &html))
     }
 
     pub fn save_screenshot(&self, page_id: &str, png_data: &[u8]) -> Result<(), AppError> {
@@ -513,6 +520,9 @@ impl<'a> CrawlRepo<'a> {
         &self,
         project_id: &str,
     ) -> Result<Vec<StoredPageForAudit>, AppError> {
+        // The spool root is resolved once for the whole list (one PRAGMA),
+        // not once per row.
+        let spool = spool_root(self.conn);
         let mut stmt = self.conn.prepare(
             "SELECT id, url, status_code, size_bytes, load_time_ms,
                     pagespeed_score, html_body, response_headers_json
@@ -520,11 +530,11 @@ impl<'a> CrawlRepo<'a> {
         )?;
         let rows = stmt
             .query_map(params![project_id], |row| {
-                // `html_body` is stored gzip+base64; fall back to the raw value
-                // for legacy rows that were stored uncompressed (same rule as
-                // `get_page_html`).
+                // `html_body` is a spool ref (`file:...`) or the legacy
+                // gzip+base64 value; raw HTML for very old rows (same rule
+                // as `get_page_html`).
                 let stored_html: Option<String> = row.get(6)?;
-                let html_body = decompress_html_body(&stored_html).or(stored_html);
+                let html_body = read_html_body_root(spool.as_deref(), &stored_html);
                 Ok(StoredPageForAudit {
                     page_id: row.get(0)?,
                     url: row.get(1)?,
