@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Chart, type Plugin } from './setup.js';
   import { getChartTheme, resolveColor, fontFamily, watchTheme } from './chart-theme.js';
+  import { reducedMotion } from '#lib/responsive.svelte.ts';
 
   let {
     segments = [],
@@ -19,6 +20,14 @@
   let canvas = $state<HTMLCanvasElement | null>(null);
   let themeTick = $state(0);
   let chart: Chart<'doughnut'> | null = null;
+  const accessibleLabel = $derived(
+    [
+      centerLabel && centerValue ? `${centerLabel}: ${centerValue}` : '',
+      ...segments.map((segment) => `${segment.label}: ${segment.value.toLocaleString()}`),
+    ]
+      .filter(Boolean)
+      .join(', ')
+  );
 
   $effect(() => {
     const unwatch = watchTheme(() => themeTick++);
@@ -71,7 +80,7 @@
             data: segments.map((s) => s.value),
             backgroundColor: segments.map((s) => resolveColor(s.color)),
             borderWidth: 0,
-            hoverOffset: 4,
+            hoverOffset: reducedMotion.current ? 0 : 4,
           },
         ],
       },
@@ -79,7 +88,7 @@
         responsive: true,
         maintainAspectRatio: false,
         cutout: `${cutout.toFixed(1)}%`,
-        animation: { animateRotate: true, duration: 600 },
+        animation: reducedMotion.current ? false : { animateRotate: true, duration: 600 },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -109,14 +118,20 @@
   });
 </script>
 
-<div class="donut-wrap" style={`width: ${size}px; height: ${size}px`}>
-  <canvas bind:this={canvas}>{centerLabel || 'chart'}</canvas>
+<div
+  class="donut-wrap"
+  style={`width: min(100%, ${size}px); height: ${size}px`}
+  role="img"
+  aria-label={accessibleLabel}
+>
+  <canvas bind:this={canvas} aria-hidden="true">{accessibleLabel}</canvas>
 </div>
 
 <style>
   .donut-wrap {
     position: relative;
     flex-shrink: 0;
+    max-height: 100%;
   }
 
   canvas {

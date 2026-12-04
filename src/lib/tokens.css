@@ -157,6 +157,16 @@
   --text-primary: var(--text);
   --accent-foreground: #ffffff;
 
+  /* Phone reserved areas: status bar, cutouts, gesture bar and home indicator. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --mobile-nav-height: 56px;
+  --mobile-nav-offset: calc(var(--mobile-nav-height) + var(--safe-bottom));
+  --touch-target: 44px;
+  --content-max-width: 1600px;
+
   /* Layout: sidebar primaria e inspector (UI-004) */
   --sidebar-width-rail: 64px;
   --sidebar-width-normal: 240px;
@@ -213,10 +223,15 @@
   --weight-semibold: 600;
   --weight-bold: 700;
 
-  /* Transitions */
-  --transition-fast: 0.1s ease;
-  --transition-base: 0.15s ease;
-  --transition-slow: 0.25s ease;
+  /* Motion: animate only opacity/transform for responsive, low-cost overlays. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --duration-enter: 280ms;
+  --duration-exit: 160ms;
+  --transition-fast: 0.1s var(--ease-standard);
+  --transition-base: 0.15s var(--ease-standard);
+  --transition-slow: var(--duration-enter) var(--ease-enter);
 
   /* Z-index */
   --z-sidebar: 10;

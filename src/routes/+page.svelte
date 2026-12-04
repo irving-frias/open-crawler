@@ -23,6 +23,12 @@
   import { loadSidebarCollapsed, saveSidebarCollapsed } from '#lib/ui-prefs.ts';
   import { Input } from '#lib/components/ui/input/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
+  import * as Sheet from '#lib/components/ui/sheet/index.js';
+  import MobileNavigation from '#lib/features/navigation/MobileNavigation.svelte';
+  import ProjectSwitcherSheet from '#lib/features/project/ProjectSwitcherSheet.svelte';
+  import { phone, motionBehavior, isAndroid } from '#lib/responsive.svelte.ts';
+  import { MobileHistoryController } from '#lib/mobile-history.ts';
+  import type { TabValue } from '#lib/app.svelte.ts';
 
   // The main window is the launcher on desktop (no `?project`); a dedicated
   // project window loads `index.html?project={id}` and is pinned to that
@@ -54,16 +60,85 @@
 
   // Sidebar rail state (UI-013), persisted across reloads.
   let sidebarCollapsed = $state(loadSidebarCollapsed());
+  let navigationOpen = $state(false);
+  let projectsOpen = $state(false);
   $effect(() => saveSidebarCollapsed(sidebarCollapsed));
+  $effect(() => {
+    if (!phone.current) {
+      navigationOpen = false;
+      projectsOpen = false;
+    }
+  });
+
+  function activeSectionLabel(tab: TabValue): string {
+    if (tab === 'results') return m['mobile.results']();
+    if (tab === 'overview') return m['tabs.overview']();
+    if (tab === 'dashboard') return m['tabs.issues_dashboard']();
+    if (tab === 'site_tree') return m['tabs.site_tree']();
+    if (tab === 'comparator') return m['tabs.comparator']();
+    if (tab === 'duplicates') return m['tabs.duplicates']();
+    if (tab === 'keywords') return m['tabs.keywords']();
+    if (tab === 'schedule') return m['tabs.schedule']();
+    if (tab === 'seo') return m['tabs.seo']();
+    if (tab === 'links') return m['tabs.links']();
+    return m['tabs.extraction']();
+  }
+
+  function selectMobileTab(tab: TabValue) {
+    navigationOpen = false;
+    navigation.goToTab(tab);
+  }
 
   function handleNewCrawl() {
+    navigationOpen = false;
     navigation.goToTab('results', { scroll: false });
     requestAnimationFrame(() => {
       document
         .getElementById('crawl-controls')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        ?.scrollIntoView({ behavior: motionBehavior(), block: 'start' });
+      if (phone.current) {
+        window.setTimeout(
+          () => document.getElementById('seed')?.focus({ preventScroll: true }),
+          250
+        );
+      }
     });
   }
+
+  $effect(() => {
+    if (!phone.current || !isAndroid) return;
+    function handleBack() {
+      const action = mobileHistory?.handlePop() ?? 'back';
+      if (action === 'programmatic') return;
+      if (action === 'navigation') navigationOpen = false;
+      else if (action === 'projects') projectsOpen = false;
+      else if (action === 'detail') navigation.closeDetail();
+      else navigation.goBack();
+    }
+    window.addEventListener('popstate', handleBack);
+    return () => window.removeEventListener('popstate', handleBack);
+  });
+
+  const mobileHistory =
+    typeof window !== 'undefined' ? new MobileHistoryController(window.history) : null;
+
+  $effect(() => {
+    if (!isAndroid || !mobileHistory) return;
+    if (navigationOpen) mobileHistory.open('navigation');
+    else mobileHistory.close('navigation');
+  });
+
+  $effect(() => {
+    if (!isAndroid || !mobileHistory) return;
+    if (projectsOpen) mobileHistory.open('projects');
+    else mobileHistory.close('projects');
+  });
+
+  $effect(() => {
+    if (!isAndroid || !mobileHistory) return;
+    if (app.detailPageId) mobileHistory.open('detail');
+    else mobileHistory.close('detail');
+  });
 
   $effect(() => {
     // Install once, after init, with cleanup on unmount.
@@ -188,6 +263,9 @@
         onCreate={app.createProject}
         onOpenSettings={() => (app.settingsModalOpen = true)}
         onOpenLauncher={projectId ? onBackToLauncher : undefined}
+        onOpenNavigation={() => (navigationOpen = true)}
+        onOpenProjects={() => (projectsOpen = true)}
+        sectionLabel={activeSectionLabel(app.activeTab)}
         compact={!!projectId}
         showSettings={!projectId}
       />
@@ -204,7 +282,38 @@
       />
     {/snippet}
 
+    {#snippet mobileNavigation()}
+      <MobileNavigation
+        activeTab={app.activeTab}
+        resultsTotal={app.results.total}
+        onSelect={selectMobileTab}
+        onMenu={() => (navigationOpen = true)}
+      />
+    {/snippet}
+
     {#snippet overlays()}
+      <Sheet.Root bind:open={navigationOpen}>
+        <Sheet.Content side="left" class="gap-0 overflow-hidden" showCloseButton={true}>
+          <Sheet.Header class="sr-only">
+            <Sheet.Title>{m['mobile.navigation_title']()}</Sheet.Title>
+            <Sheet.Description>{m['mobile.navigation_description']()}</Sheet.Description>
+          </Sheet.Header>
+          <div class="mobile-drawer-nav">
+            <Sidebar
+              drawer
+              activeTab={app.activeTab}
+              resultsTotal={app.results.total}
+              collapsed={false}
+              onSelect={selectMobileTab}
+              onNewCrawl={handleNewCrawl}
+              onOpenSettings={() => {
+                navigationOpen = false;
+                app.settingsModalOpen = true;
+              }}
+            />
+          </div>
+        </Sheet.Content>
+      </Sheet.Root>
       {#if !splashGone}
         <Splash visible={splashVisible} />
       {/if}
@@ -227,7 +336,7 @@
         />
       </div>
     {:else}
-      <div class="project-header">
+      <div class="project-header" class:phone-project-header={phone.current}>
         {#if app.renamingProjectId === app.selectedProjectId}
           <Input
             type="text"
@@ -361,6 +470,14 @@
       {/if}
     {/if}
   </AppFrame>
+  <ProjectSwitcherSheet
+    bind:open={projectsOpen}
+    projects={app.projects}
+    selectedProjectId={app.selectedProjectId}
+    bind:newProjectName={app.newProjectName}
+    onSelect={app.selectProject}
+    onCreate={app.createProject}
+  />
 {/if}
 
 {#if SettingsModal}
@@ -394,6 +511,32 @@
     justify-content: center;
     gap: 6px;
     color: var(--text-muted);
+  }
+
+  .project-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    margin-bottom: var(--space-md);
+  }
+
+  .phone-project-header {
+    margin-bottom: 0;
+  }
+
+  .phone-project-header .project-title {
+    display: none;
+  }
+
+  .phone-project-header .project-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .mobile-drawer-nav {
+    height: 100%;
+    min-height: 0;
   }
 
   .project-header h2 {

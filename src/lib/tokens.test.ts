@@ -129,6 +129,23 @@ describe('design tokens', () => {
     expect(css).not.toContain("[data-theme='system']");
   });
 
+  it('mantiene zoom, safe areas, targets táctiles y reduced motion', () => {
+    const viewport = readFileSync(join(SRC, 'app.html'), 'utf8');
+    expect(viewport).toContain('viewport-fit=cover');
+    expect(viewport).toContain('interactive-widget=resizes-content');
+    expect(viewport).not.toMatch(/maximum-scale|user-scalable\s*=\s*no/);
+
+    const tokens = readFileSync(join(SRC, 'lib/tokens.css'), 'utf8');
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      expect(tokens).toContain(`env(safe-area-inset-${side}, 0px)`);
+    }
+    expect(tokens).toContain('--touch-target: 44px');
+    expect(tokens).toContain('--ease-enter:');
+    expect(readFileSync(join(SRC, 'app.css'), 'utf8')).toContain(
+      '@media (prefers-reduced-motion: reduce)'
+    );
+  });
+
   it('los pares texto/fondo cumplen contraste AA (4.5:1) en ambos temas', () => {
     const css = readFileSync(join(SRC, 'lib/tokens.css'), 'utf8');
 

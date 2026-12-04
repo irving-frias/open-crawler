@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Chart } from './setup.js';
   import { getChartTheme, resolveColor, watchTheme } from './chart-theme.js';
+  import { reducedMotion } from '#lib/responsive.svelte.ts';
 
   let {
     items = [],
@@ -23,6 +24,9 @@
   let chart: Chart<'bar'> | null = null;
 
   const height = $derived(items.length > 0 ? items.length * (barHeight + gap) : 0);
+  const accessibleLabel = $derived(
+    items.map((item) => `${item.label}: ${item.value.toLocaleString()}`).join(', ')
+  );
 
   function truncate(label: string): string {
     return label.length > maxLabelChars ? `${label.slice(0, maxLabelChars)}…` : label;
@@ -60,6 +64,7 @@
         indexAxis: 'y',
         responsive: true,
         maintainAspectRatio: false,
+        animation: reducedMotion.current ? false : { duration: 300 },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -114,8 +119,13 @@
 </script>
 
 {#if items.length > 0}
-  <div class="bar-wrap" style={`max-width: ${width}px; height: ${height}px`}>
-    <canvas bind:this={canvas}>Bar chart</canvas>
+  <div
+    class="bar-wrap"
+    style={`max-width: ${width}px; height: ${height}px`}
+    role="img"
+    aria-label={accessibleLabel}
+  >
+    <canvas bind:this={canvas} aria-hidden="true">{accessibleLabel}</canvas>
   </div>
 {/if}
 

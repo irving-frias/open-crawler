@@ -33,6 +33,7 @@
     type StatusClass,
   } from '#lib/features/site-map/shared.js';
   import { siteMapFilters, type StatusFilter } from '#lib/features/site-map/filters.svelte.js';
+  import { phone } from '#lib/responsive.svelte.ts';
 
   let { projectId }: { projectId: string } = $props();
 
@@ -321,7 +322,7 @@
     return 'page:' + row.page.url;
   }
 
-  const ROW_HEIGHT = 28;
+  const ROW_HEIGHT = $derived(phone.current ? 44 : 28);
 
   let listEl = $state<HTMLDivElement | null>(null);
   let scrollTop = $state(0);
@@ -786,7 +787,8 @@
   .tree-list {
     position: relative;
     max-height: 520px;
-    overflow-y: auto;
+    overflow: auto;
+    overscroll-behavior: contain;
     flex: 1;
     min-width: 0;
   }

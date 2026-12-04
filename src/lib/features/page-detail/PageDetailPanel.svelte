@@ -22,6 +22,9 @@
     FixSuggestion,
   } from '#lib/api/types.ts';
   import { m } from '#lib/paraglide/messages.js';
+  import { fade, fly } from 'svelte/transition';
+  import { cubicIn, cubicOut } from 'svelte/easing';
+  import { phone, reducedMotion } from '#lib/responsive.svelte.ts';
   import { getLocale } from '#lib/paraglide/runtime.js';
   import {
     translateIssueName,
@@ -54,7 +57,6 @@
   import { Button } from '#lib/components/ui/button/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
-  import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import {
     Tooltip,
     TooltipTrigger,
@@ -100,6 +102,61 @@
   let seoLoading = $state(false);
   let seoError = $state('');
   let detailSeq = 0;
+  let panel = $state<HTMLDivElement | null>(null);
+  let returnFocus: HTMLElement | null = null;
+  let focusActive = false;
+
+  $effect(() => {
+    if (pageId && !focusActive) {
+      focusActive = true;
+      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      requestAnimationFrame(() => panel?.focus());
+    } else if (!pageId && focusActive) {
+      focusActive = false;
+      returnFocus?.focus({ preventScroll: true });
+      returnFocus = null;
+    }
+  });
+
+  $effect(() => {
+    if (!pageId) return;
+    const previousOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.overflow = previousOverflow;
+    };
+  });
+
+  $effect(() => () => returnFocus?.focus({ preventScroll: true }));
+
+  function handleDialogKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab' || !panel) return;
+    const focusable = Array.from(
+      panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter((element) => element.getClientRects().length > 0);
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !last) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   $effect(() => {
     if (pageId) loadDetail();
@@ -461,88 +518,121 @@
 </script>
 
 {#if pageId}
-  <div class="fullpage">
-    <header class="fullpage-header">
-      <div class="header-left">
-        <Button variant="outline" size="sm" class="flex-shrink-0 gap-1.5" onclick={onClose}>
-          <ArrowLeft class="size-4" />
-          {m['detail.back']()}
-        </Button>
-        {#if detail}
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger>
-                <h3 class="page-url">
+  <div class="detail-layer">
+    <button
+      type="button"
+      class="detail-backdrop"
+      tabindex="-1"
+      aria-label={m['detail.close']()}
+      onclick={onClose}
+      in:fade={{ duration: reducedMotion.current ? 0 : 200, easing: cubicOut }}
+      out:fade={{ duration: reducedMotion.current ? 0 : 140, easing: cubicIn }}
+    ></button>
+    <div
+      class="fullpage"
+      in:fly={{
+        x: phone.current ? 0 : 48,
+        y: phone.current ? 24 : 0,
+        duration: reducedMotion.current ? 0 : 320,
+        easing: cubicOut,
+      }}
+      out:fly={{
+        x: phone.current ? 0 : 32,
+        y: phone.current ? 16 : 0,
+        duration: reducedMotion.current ? 0 : 160,
+        easing: cubicIn,
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={detail ? 'page-detail-title' : undefined}
+      aria-label={m['detail.page_details']()}
+      tabindex="-1"
+      bind:this={panel}
+      onkeydown={handleDialogKeydown}
+    >
+      <header class="fullpage-header">
+        <div class="header-left">
+          <Button variant="outline" size="sm" class="flex-shrink-0 gap-1.5" onclick={onClose}>
+            <ArrowLeft class="size-4" />
+            <span class="back-label">{m['detail.back']()}</span>
+          </Button>
+          {#if detail}
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger>
+                  <h3 class="page-url" id="page-detail-title">
+                    {detail.url}
+                  </h3>
+                </TooltipTrigger>
+                <TooltipContent>
                   {detail.url}
-                </h3>
-              </TooltipTrigger>
-              <TooltipContent>
-                {detail.url}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        {/if}
-      </div>
-      <div class="header-right">
-        {#if detail}
-          <Badge variant={statusBadgeVariant(detail.status_code)}>{statusText(detail)}</Badge>
-          <span class="header-meta">
-            {detail.size_bytes ? `${(detail.size_bytes / 1024).toFixed(1)} KB` : ''}
-          </span>
-          <span class="header-meta">{detail.load_time_ms ? `${detail.load_time_ms}ms` : ''}</span>
-        {/if}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onclick={onClose}
-          aria-label={m['detail.close']()}
-          title={m['detail.close']()}
-        >
-          <X class="size-4" />
-        </Button>
-      </div>
-    </header>
-
-    <Tabs.Root bind:value={activeTab} class="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden">
-      <Tabs.List variant="line" class="flex-shrink-0 rounded-none border-b border-border px-4">
-        <Tabs.Trigger value="overview">{m['detail.overview']()}</Tabs.Trigger>
-        <Tabs.Trigger value="links">
-          {m['detail.links']({ count: links.length.toString() })}
-        </Tabs.Trigger>
-      </Tabs.List>
-
-      {#if loading}
-        <Tabs.Content value="overview" class="min-h-0 flex-1 overflow-hidden">
-          <div class="fullpage-body">
-            <div class="overview-grid">
-              {#each [0, 1] as i (i)}
-                <Card size="sm">
-                  <CardHeader class="pb-2">
-                    <Skeleton class="h-3.5 w-28" />
-                  </CardHeader>
-                  <CardContent class="flex flex-col gap-3">
-                    {#each [0, 1, 2, 3] as j (j)}
-                      <div class="flex flex-col gap-1.5">
-                        <Skeleton class="h-2.5 w-16" />
-                        <Skeleton class="h-4 w-full" />
-                      </div>
-                    {/each}
-                  </CardContent>
-                </Card>
-              {/each}
-            </div>
-          </div>
-        </Tabs.Content>
-      {:else if error}
-        <div class="fullpage-error">
-          <Alert variant="destructive">
-            {error}
-          </Alert>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          {/if}
         </div>
-      {:else if detail}
-        <Tabs.Content value="overview" class="min-h-0 flex-1 overflow-hidden">
-          <div class="fullpage-body">
-            <ScrollArea class="h-full">
+        <div class="header-right">
+          {#if detail}
+            <Badge variant={statusBadgeVariant(detail.status_code)}>{statusText(detail)}</Badge>
+            <span class="header-meta">
+              {detail.size_bytes ? `${(detail.size_bytes / 1024).toFixed(1)} KB` : ''}
+            </span>
+            <span class="header-meta">{detail.load_time_ms ? `${detail.load_time_ms}ms` : ''}</span>
+          {/if}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onclick={onClose}
+            aria-label={m['detail.close']()}
+            title={m['detail.close']()}
+          >
+            <X class="size-4" />
+          </Button>
+        </div>
+      </header>
+
+      <Tabs.Root bind:value={activeTab} class="flex min-h-0 flex-1 flex-col gap-0 overflow-hidden">
+        <Tabs.List
+          variant="line"
+          class="detail-tabs flex-shrink-0 rounded-none border-b border-border px-4"
+        >
+          <Tabs.Trigger value="overview">{m['detail.overview']()}</Tabs.Trigger>
+          <Tabs.Trigger value="links">
+            {m['detail.links']({ count: links.length.toString() })}
+          </Tabs.Trigger>
+        </Tabs.List>
+
+        {#if loading}
+          <Tabs.Content value="overview" class="min-h-0 flex-1 overflow-hidden">
+            <div class="fullpage-body">
+              <div class="overview-grid">
+                {#each [0, 1] as i (i)}
+                  <Card size="sm">
+                    <CardHeader class="pb-2">
+                      <Skeleton class="h-3.5 w-28" />
+                    </CardHeader>
+                    <CardContent class="flex flex-col gap-3">
+                      {#each [0, 1, 2, 3] as j (j)}
+                        <div class="flex flex-col gap-1.5">
+                          <Skeleton class="h-2.5 w-16" />
+                          <Skeleton class="h-4 w-full" />
+                        </div>
+                      {/each}
+                    </CardContent>
+                  </Card>
+                {/each}
+              </div>
+            </div>
+          </Tabs.Content>
+        {:else if error}
+          <div class="fullpage-error">
+            <Alert variant="destructive">
+              {error}
+            </Alert>
+          </div>
+        {:else if detail}
+          <Tabs.Content value="overview" class="min-h-0 flex-1 overflow-hidden">
+            <div class="fullpage-body">
               <Accordion type="single" class="w-full max-w-[1200px] mx-auto">
                 <AccordionItem value="seo-meta">
                   <AccordionHeader>
@@ -680,15 +770,15 @@
                   </AccordionItem>
                 {/if}
               </Accordion>
-            </ScrollArea>
-          </div>
-        </Tabs.Content>
+            </div>
+          </Tabs.Content>
 
-        <Tabs.Content value="links" class="min-h-0 flex-1 overflow-hidden">
-          <LinksSection {links} />
-        </Tabs.Content>
-      {/if}
-    </Tabs.Root>
+          <Tabs.Content value="links" class="min-h-0 flex-1 overflow-hidden">
+            <LinksSection {links} />
+          </Tabs.Content>
+        {/if}
+      </Tabs.Root>
+    </div>
   </div>
 {/if}
 
@@ -1043,7 +1133,9 @@
       {#if detail.parent_url}
         <div class="field">
           <span class="field-label">{m['detail.discovered_from']()}</span>
-          <a href={detail.parent_url} target="_blank" class="field-value">{detail.parent_url}</a>
+          <a href={detail.parent_url} target="_blank" rel="noreferrer" class="field-value">
+            {detail.parent_url}
+          </a>
         </div>
       {/if}
     </CardContent>
@@ -1284,11 +1376,12 @@
 {#snippet issuesContent()}
   <Card size="sm">
     <CardContent class="pt-4">
-      <div class="issue-filter-row" role="group" aria-label="Severity filter">
+      <div class="issue-filter-row" role="group" aria-label={m['filter.severity']()}>
         {#each ['all', 'error', 'warning', 'info'] as const as level (level)}
           <button
             type="button"
             class={cn('issue-filter-btn', issueFilter === level && 'active')}
+            aria-pressed={issueFilter === level}
             onclick={() => (issueFilter = level)}
           >
             {level === 'all'
@@ -1411,26 +1504,38 @@
 {/snippet}
 
 <style>
-  .fullpage {
+  .detail-layer {
     position: fixed;
     inset: 0;
-    background: var(--bg-deep);
     z-index: 200;
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .detail-backdrop {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: rgb(0 0 0 / 45%);
+    cursor: default;
+  }
+
+  .fullpage {
+    position: relative;
+    z-index: 1;
+    width: min(1100px, calc(100vw - 48px));
+    height: 100vh;
+    height: 100dvh;
+    background: var(--bg-deep);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    animation: slide-in var(--transition-slow) ease;
+    box-shadow: -16px 0 48px rgb(0 0 0 / 20%);
+    will-change: transform, opacity;
   }
 
-  @keyframes slide-in {
-    from {
-      opacity: 0;
-      transform: translateX(24px);
-    }
-    to {
-      opacity: 1;
-      transform: translateX(0);
-    }
+  .fullpage:focus {
+    outline: none;
   }
 
   /* Header */
@@ -1439,7 +1544,8 @@
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    padding: calc(12px + env(safe-area-inset-top)) 20px 12px;
+    padding: calc(12px + var(--safe-top)) max(20px, var(--safe-right)) 12px
+      max(20px, var(--safe-left));
     background: var(--bg-card);
     flex-shrink: 0;
     z-index: 10;
@@ -1475,12 +1581,29 @@
     white-space: nowrap;
   }
 
+  :global(.detail-tabs) {
+    min-height: 48px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    padding-right: max(16px, var(--safe-right));
+    padding-left: max(16px, var(--safe-left));
+  }
+
+  :global(.detail-tabs [data-slot='tabs-trigger']) {
+    min-height: 44px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   /* Body */
   .fullpage-body {
     height: 100%;
     overflow-y: auto;
     padding: var(--panel-padding);
-    padding-bottom: calc(var(--panel-padding) + env(safe-area-inset-bottom, 0px));
+    padding-right: max(var(--panel-padding), var(--safe-right));
+    padding-bottom: calc(var(--panel-padding) + var(--safe-bottom));
+    padding-left: max(var(--panel-padding), var(--safe-left));
     overscroll-behavior: contain;
   }
 
@@ -2187,8 +2310,18 @@
   /* ========== Responsive ========== */
 
   @media (max-width: 767px) {
+    .detail-backdrop {
+      display: none;
+    }
+
+    .fullpage {
+      width: 100%;
+      box-shadow: none;
+    }
+
     .fullpage-header {
-      padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+      padding: calc(10px + var(--safe-top)) max(12px, var(--safe-right)) 10px
+        max(12px, var(--safe-left));
       gap: 8px;
     }
 
@@ -2205,8 +2338,47 @@
     }
 
     .fullpage-body {
-      padding: 16px;
-      padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      padding: 16px max(16px, var(--safe-right)) calc(16px + var(--safe-bottom))
+        max(16px, var(--safe-left));
+    }
+
+    .back-label {
+      display: none;
+    }
+
+    .seo-categories,
+    .pagespeed-metrics {
+      min-width: 0;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+    }
+
+    .seo-fix,
+    .seo-area-head,
+    .extraction-row {
+      flex-wrap: wrap;
+    }
+
+    .extraction-value {
+      min-width: 0;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+
+    .seo-example-xpath,
+    .copy-btn {
+      min-height: 44px;
+    }
+
+    .seo-example-xpath code,
+    .copy-value {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .readability-value {
+      white-space: normal;
     }
 
     .overview-grid {
@@ -2215,12 +2387,6 @@
 
     .field-row .field {
       min-width: 120px;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .fullpage {
-      animation: none;
     }
   }
 </style>

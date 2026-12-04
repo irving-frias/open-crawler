@@ -33,7 +33,13 @@
   {@render children()}
 </div>
 
-<Toaster richColors position="bottom-right" toastOptions={{ class: 'bg-card border-border' }} />
+<Toaster
+  richColors
+  closeButton
+  position="bottom-right"
+  class="app-toaster"
+  toastOptions={{ class: 'bg-card border-border' }}
+/>
 
 <style>
   :global(body) {
@@ -56,6 +62,22 @@
   }
   :global(a:hover) {
     color: var(--accent-hover);
+  }
+
+  :global(.app-toaster) {
+    right: max(12px, var(--safe-right));
+    bottom: calc(12px + var(--safe-bottom));
+    left: max(12px, var(--safe-left));
+    width: auto;
+    max-width: 420px;
+    margin-left: auto;
+  }
+
+  @media (max-width: 767px) {
+    :global(.app-toaster) {
+      bottom: calc(12px + var(--mobile-nav-offset));
+      width: auto;
+    }
   }
 
   :global(button) {

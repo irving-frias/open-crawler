@@ -3,6 +3,8 @@ import { m } from '#lib/paraglide/messages.js';
 import type { AppShell, TabValue } from '#lib/app.svelte.ts';
 import type { FilterState } from '#lib/features/results/FilterBar.svelte';
 import { getPageIdByUrl } from '#lib/api/results.ts';
+import { motionBehavior } from '#lib/responsive.svelte.ts';
+import { runViewTransition } from '#lib/view-transitions.ts';
 
 /**
  * Context navigation (T17, UI_UX_PLAN §4): deep links with context, a
@@ -206,19 +208,22 @@ function setTab(tab: TabValue) {
 
 function applyContext(ctx: NavContext) {
   if (!app) return;
-  if (ctx.projectId && ctx.projectId !== app.selectedProjectId) {
-    app.selectProject(ctx.projectId);
-  }
-  if (!filtersEqual(ctx.filters, app.activeFilters)) {
-    app.handleFilterChange(cloneFilters(ctx.filters));
-  }
-  if (ctx.search !== app.debouncedSearch) {
-    app.onSearchInput(ctx.search);
-  }
-  setTab(ctx.tab);
-  if (ctx.detailPageId !== app.detailPageId) {
-    app.detailPageId = ctx.detailPageId;
-  }
+  runViewTransition(() => {
+    if (!app) return;
+    if (ctx.projectId && ctx.projectId !== app.selectedProjectId) {
+      app.selectProject(ctx.projectId);
+    }
+    if (!filtersEqual(ctx.filters, app.activeFilters)) {
+      app.handleFilterChange(cloneFilters(ctx.filters));
+    }
+    if (ctx.search !== app.debouncedSearch) {
+      app.onSearchInput(ctx.search);
+    }
+    setTab(ctx.tab);
+    if (ctx.detailPageId !== app.detailPageId) {
+      app.detailPageId = ctx.detailPageId;
+    }
+  });
   // Restoring a search triggers a debounced load of page 1; only
   // restore the page explicitly when there is no search to race with.
   if (!ctx.search && ctx.page > 1) {
@@ -340,14 +345,14 @@ export const navigation = {
     if (!app) return;
     if (tab !== app.activeTab) {
       pushHistory();
-      setTab(tab);
+      runViewTransition(() => setTab(tab));
       persist();
     }
     if (opts?.scroll === false) return;
     requestAnimationFrame(() => {
       document
         .getElementById('results-view')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        ?.scrollIntoView({ behavior: motionBehavior(), block: 'start' });
     });
   },
 
@@ -355,7 +360,7 @@ export const navigation = {
     if (!app) return;
     if (pageId === app.detailPageId) return;
     pushHistory();
-    app.openDetail(pageId);
+    runViewTransition(() => app!.openDetail(pageId));
     persist();
   },
 
@@ -381,7 +386,9 @@ export const navigation = {
       const prev = history.pop()!;
       applyContext({ ...prev, detailPageId: '' });
     } else {
-      app.detailPageId = '';
+      runViewTransition(() => {
+        if (app) app.detailPageId = '';
+      });
     }
     persist();
   },
