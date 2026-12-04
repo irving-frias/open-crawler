@@ -22,6 +22,8 @@ export class MobileHistoryController {
     if (this.layer !== layer) return;
     this.layer = null;
     if (this.history.state?.[STATE_KEY] !== layer) return;
+    // A queued hardware back must not be mistaken for this programmatic one.
+    if (this.ignoreNextPop) return;
     this.ignoreNextPop = true;
     this.history.back();
   }

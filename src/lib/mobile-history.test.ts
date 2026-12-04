@@ -29,6 +29,20 @@ describe('MobileHistoryController', () => {
     expect(controller.handlePop()).toBe('back');
   });
 
+  it('does not trigger another back during a rapid layer switch', () => {
+    const history = historyMock();
+    let backs = 0;
+    history.back = () => backs++;
+    const controller = new MobileHistoryController(history);
+    controller.open('detail');
+    controller.close('detail');
+    controller.open('navigation');
+    controller.close('navigation');
+    expect(backs).toBe(1);
+    expect(controller.handlePop()).toBe('programmatic');
+    expect(controller.handlePop()).toBe('back');
+  });
+
   it('deduplicates opening and ignores closing inactive layers', () => {
     const history = historyMock();
     const controller = new MobileHistoryController(history);

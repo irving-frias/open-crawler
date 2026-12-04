@@ -14,6 +14,12 @@ import { join, relative } from 'node:path';
 const SRC = join(process.cwd(), 'src');
 const IGNORED_DIRS = new Set(['paraglide', 'node_modules', 'build', '.svelte-kit']);
 const EXTENSIONS = ['.svelte', '.css', '.ts', '.js'];
+// Runtime CSS variables provided by Bits UI floating-element positioning.
+// They must not be defined locally: doing so would override the library.
+const EXTERNAL_TOKENS = new Set([
+  'bits-popover-content-available-height',
+  'bits-select-content-available-height',
+]);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -85,7 +91,9 @@ describe('design tokens', () => {
   const { defined, used } = collect();
 
   it('no usa variables sin definir', () => {
-    const missing = [...used.keys()].filter((name) => !defined.has(name)).sort();
+    const missing = [...used.keys()]
+      .filter((name) => !defined.has(name) && !EXTERNAL_TOKENS.has(name))
+      .sort();
     const detail = missing.map((name) => `--${name} (${used.get(name)!.join(', ')})`);
     expect(detail, `Variables usadas pero no definidas:\n${detail.join('\n')}`).toEqual([]);
   });

@@ -196,10 +196,13 @@
 
         <div class="space-y-2">
           <Label for="download-url">{m['transfer.import.url']()}</Label>
-          <div class="flex gap-2">
+          <div class="transfer-download flex gap-2">
             <Input
               id="download-url"
-              type="text"
+              type="url"
+              inputmode="url"
+              autocomplete="url"
+              autocapitalize="off"
               bind:value={downloadUrl}
               placeholder="http://192.168.1.5:45231/dl/…"
             />
@@ -223,3 +226,30 @@
     </Tabs.Root>
   </Dialog.Content>
 </Dialog.Root>
+
+<style>
+  @media (max-width: 767px) {
+    .transfer-download {
+      flex-direction: column;
+    }
+
+    .transfer-download :global(button) {
+      width: 100%;
+    }
+
+    :global([data-slot='dialog-content'] input) {
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    :global([data-slot='dialog-content'] button),
+    :global([data-slot='dialog-content'] [role='tab']),
+    :global([data-slot='dialog-content'] [data-slot='select-trigger']) {
+      min-height: 44px;
+    }
+
+    :global([data-slot='dialog-content'] p) {
+      overflow-wrap: anywhere;
+    }
+  }
+</style>

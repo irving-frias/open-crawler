@@ -1039,4 +1039,95 @@
     flex-wrap: wrap;
     margin-top: auto;
   }
+
+  @media (max-width: 767px) {
+    .tree-head > div:first-child {
+      flex-wrap: wrap;
+    }
+
+    .tree-tools {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+      width: 100%;
+      gap: 6px;
+    }
+
+    .tree-tools > .relative {
+      grid-column: 1 / -1;
+    }
+
+    :global(.tree-search) {
+      width: 100%;
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    :global(.tree-tools [data-slot='select-trigger']) {
+      width: 100%;
+      min-width: 0;
+      min-height: 44px;
+    }
+
+    :global(.tree-tools > button),
+    :global(.tree-panel-foot button) {
+      width: 44px;
+      min-height: 44px;
+    }
+
+    .tree-body {
+      flex-direction: column;
+    }
+
+    .tree-list {
+      max-height: min(60dvh, 520px);
+      scrollbar-gutter: stable;
+    }
+
+    .tree-spacer {
+      min-width: 100%;
+      width: max-content;
+    }
+
+    .tree-row {
+      right: auto;
+      width: max-content;
+      min-width: 100%;
+      height: 44px;
+      padding-left: calc(8px + min(var(--tree-depth), 8) * 12px);
+    }
+
+    :global(.tree-toggle) {
+      width: 36px;
+      min-width: 36px;
+      height: 44px;
+      min-height: 44px;
+    }
+
+    .tree-title {
+      max-width: 28ch;
+    }
+
+    .tree-url {
+      max-width: 36ch;
+    }
+
+    .tree-panel {
+      width: 100%;
+      max-height: none;
+      overflow: visible;
+    }
+
+    .tree-panel-title,
+    .tree-panel-url {
+      overflow-wrap: anywhere;
+    }
+
+    .tree-panel-foot {
+      justify-content: flex-end;
+    }
+
+    .tree-panel-foot a {
+      display: contents;
+    }
+  }
 </style>

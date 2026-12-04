@@ -591,4 +591,53 @@
     font-size: 0.78rem;
     color: var(--text-muted);
   }
+
+  @media (max-width: 767px) {
+    .schedule-head {
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-inline: 0;
+    }
+
+    .create-row,
+    .job-row {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .job-row {
+      gap: 8px;
+    }
+
+    .job-cron code {
+      overflow-wrap: anywhere;
+    }
+
+    .job-actions {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .enabled-toggle {
+      margin-right: auto;
+      min-height: 44px;
+    }
+
+    .quiet-row {
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+
+    :global(.schedule input),
+    :global(.schedule select) {
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    :global(.schedule button) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
 </style>

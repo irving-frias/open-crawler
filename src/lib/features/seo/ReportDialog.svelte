@@ -91,15 +91,15 @@
     </Dialog.Header>
     <p class="text-sm text-muted-foreground">{m['report.description']()}</p>
     <div class="flex flex-col gap-3 py-2">
-      <label class="flex items-center gap-2 text-sm">
+      <label class="report-option flex items-center gap-2 text-sm">
         <input type="checkbox" bind:checked={includeSummary} />
         {m['report.summary']()}
       </label>
-      <label class="flex items-center gap-2 text-sm">
+      <label class="report-option flex items-center gap-2 text-sm">
         <input type="checkbox" bind:checked={includeWorklist} />
         {m['report.worklist']()}
       </label>
-      <label class="flex items-center gap-2 text-sm">
+      <label class="report-option flex items-center gap-2 text-sm">
         <input type="checkbox" bind:checked={includeTopUrls} />
         {m['report.top_urls']()}
       </label>
@@ -115,3 +115,24 @@
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<style>
+  .report-option {
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 767px) {
+    .report-option {
+      min-height: 44px;
+    }
+
+    :global([data-slot='dialog-content'] [data-slot='dialog-footer']) {
+      flex-direction: column-reverse;
+    }
+
+    :global([data-slot='dialog-content'] [data-slot='dialog-footer'] button) {
+      width: 100%;
+      min-height: 44px;
+    }
+  }
+</style>

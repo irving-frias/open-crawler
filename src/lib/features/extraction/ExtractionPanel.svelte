@@ -394,4 +394,40 @@
   .help {
     margin: 0;
   }
+
+  @media (max-width: 767px) {
+    .panel-head {
+      flex-wrap: wrap;
+    }
+
+    .form-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .form-actions {
+      flex-direction: column;
+    }
+
+    .form-actions :global(button) {
+      width: 100%;
+      min-height: 44px;
+    }
+
+    :global(.extraction-panel input),
+    :global(.extraction-panel textarea),
+    :global(.extraction-panel select) {
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    .rule-actions :global(button) {
+      min-width: 44px;
+      min-height: 44px;
+    }
+
+    .test-result,
+    .test-error {
+      overflow-wrap: anywhere;
+    }
+  }
 </style>

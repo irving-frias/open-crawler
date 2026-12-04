@@ -42,7 +42,9 @@
     {#if header}
       {@render header()}
     {/if}
-    <main id="main-content" class="app-content" tabindex="-1">{@render children()}</main>
+    <main id="main-content" class="app-content" tabindex="-1">
+      <div class="app-content-inner">{@render children()}</div>
+    </main>
   </div>
 </div>
 
@@ -111,6 +113,13 @@
     padding-left: max(var(--space-md), var(--safe-left));
     overscroll-behavior: contain;
     scroll-padding-top: var(--space-md);
+  }
+
+  .app-content-inner {
+    width: 100%;
+    max-width: var(--content-max-width);
+    min-width: 0;
+    margin-inline: auto;
   }
 
   .app-content:focus {

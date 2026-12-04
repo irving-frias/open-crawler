@@ -437,4 +437,39 @@
   :global(.issue-cards Button:hover .card-arrow) {
     transform: translateX(2px);
   }
+
+  @media (max-width: 767px) {
+    .dashboard-head {
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+
+    .dashboard-head,
+    .dashboard-body,
+    .card-content {
+      min-width: 0;
+    }
+
+    .severity-legend {
+      gap: 8px 12px;
+    }
+
+    .legend-total {
+      width: 100%;
+      margin-left: 0;
+    }
+
+    .card-type {
+      overflow-wrap: anywhere;
+    }
+
+    .card-counts {
+      flex-wrap: wrap;
+    }
+
+    :global(.issue-cards > button) {
+      min-height: 64px;
+      padding: 10px;
+    }
+  }
 </style>

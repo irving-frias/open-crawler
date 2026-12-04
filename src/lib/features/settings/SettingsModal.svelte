@@ -244,7 +244,9 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-h-[min(90dvh,640px)] sm:max-w-lg">
+  <Dialog.Content
+    class="settings-dialog max-h-[90dvh] overflow-y-auto sm:max-h-[min(90dvh,640px)] sm:max-w-lg"
+  >
     <Dialog.Header>
       <Dialog.Title>{m['settings.title']()}</Dialog.Title>
     </Dialog.Header>
@@ -650,3 +652,32 @@
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<style>
+  @media (max-width: 767px) {
+    :global(.settings-dialog input:not([type='checkbox']):not([type='radio']):not([type='color'])) {
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    :global(.settings-dialog button),
+    :global(.settings-dialog a),
+    :global(.settings-dialog [data-slot='select-trigger']),
+    :global(.settings-dialog label) {
+      min-height: 44px;
+    }
+
+    :global(.settings-dialog p),
+    :global(.settings-dialog span) {
+      overflow-wrap: anywhere;
+    }
+
+    :global(.settings-dialog [data-slot='dialog-footer']) {
+      flex-direction: column-reverse;
+    }
+
+    :global(.settings-dialog [data-slot='dialog-footer'] button) {
+      width: 100%;
+    }
+  }
+</style>

@@ -369,4 +369,49 @@
     font-size: 0.75rem;
     color: var(--text-muted);
   }
+
+  @media (max-width: 767px) {
+    .launcher-header {
+      flex-wrap: wrap;
+      padding: calc(10px + var(--safe-top)) max(12px, var(--safe-right)) 10px
+        max(12px, var(--safe-left));
+    }
+
+    .launcher-main {
+      padding: 16px max(16px, var(--safe-right)) calc(16px + var(--safe-bottom))
+        max(16px, var(--safe-left));
+    }
+
+    .project-create {
+      max-width: none;
+    }
+
+    .launcher-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .launcher-card,
+    .import-card {
+      max-width: none;
+    }
+
+    .launcher-card-name {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    :global(.launcher input),
+    :global(.launcher select),
+    :global(.launcher button) {
+      min-height: 44px;
+    }
+
+    :global(.launcher input) {
+      font-size: 16px;
+    }
+
+    :global(.launcher-delete) {
+      min-width: 44px;
+    }
+  }
 </style>

@@ -29,3 +29,28 @@
 		{...restProps}
 	/>
 </PopoverPortal>
+
+<style>
+	:global([data-slot='popover-content']) {
+		max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 16px);
+		max-height: var(--bits-popover-content-available-height, calc(100dvh - 16px));
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	:global([data-slot='popover-content'][data-open]) {
+		animation-duration: 200ms;
+		animation-timing-function: var(--ease-enter);
+	}
+
+	:global([data-slot='popover-content'][data-closed]) {
+		animation-duration: var(--duration-exit);
+		animation-timing-function: var(--ease-exit);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:global([data-slot='popover-content']) {
+			animation: none !important;
+		}
+	}
+</style>
