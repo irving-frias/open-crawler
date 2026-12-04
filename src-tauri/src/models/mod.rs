@@ -24,5 +24,6 @@ pub use link_analysis::{
 pub use project::{CreateProjectRequest, Project, RenameProjectRequest};
 pub use schedule::{CreateScheduledJobRequest, ScheduledJob, UpdateScheduledJobRequest};
 pub use seo::{
-    GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoOverview, WorstPage,
+    GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoIssuePage,
+    SeoIssuePageResult, SeoOverview, WorstPage,
 };

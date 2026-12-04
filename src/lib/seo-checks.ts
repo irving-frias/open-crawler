@@ -1206,12 +1206,19 @@ const DICT: Record<string, CheckDictEntry> = {
 
 const READABILITY_NO_TEXT = {
   en: {
-    message: 'Not enough text to measure readability',
-    guidance: 'Simplify language and shorten sentences to raise readability.',
+    message: 'Not enough text to measure readability: {0}/30 words',
+    legacyMessage: 'Not enough text to measure readability',
+    guidance: 'Add substantive visible text (at least 30 words), then simplify long sentences.',
+    fix: 'Add readable body copy. The excerpt below is the exact visible text analyzed for this page.',
+    expected: 'At least 30 words of visible body text.',
   },
   es: {
-    message: 'No hay suficiente texto para medir la legibilidad',
-    guidance: 'Simplifica el lenguaje y acorta las frases para mejorar la legibilidad.',
+    message: 'No hay suficiente texto para medir la legibilidad: {0}/30 palabras',
+    legacyMessage: 'No hay suficiente texto para medir la legibilidad',
+    guidance:
+      'Añade texto visible sustancial (al menos 30 palabras) y simplifica las frases largas.',
+    fix: 'Añade contenido legible. El extracto inferior es el texto visible exacto analizado en esta página.',
+    expected: 'Al menos 30 palabras de texto visible en el cuerpo.',
   },
 } as const;
 
@@ -2885,14 +2892,15 @@ export function localizeSeoCheck(
   if (id === 'readability_score' && !/Flesch reading ease/i.test(message)) {
     const noText = READABILITY_NO_TEXT;
     const tr = getLocale().startsWith('es') ? noText.es : noText.en;
-    const fixEntry = CHECK_FIXES[id];
-    const fixTr = fixEntry ? (getLocale().startsWith('es') ? fixEntry.es : fixEntry.en) : null;
+    const params = extractParams(message, evidence);
     const docs = DOCS[id];
     return {
-      message: tr.message,
-      guidance: tr.guidance,
+      message:
+        evidence != null && evidence !== '' ? applyParams(tr.message, params) : tr.legacyMessage,
+      guidance: applyParams(tr.guidance, params),
       ...(why ? { why } : {}),
-      ...(fixTr ? { fix: fixTr.fix, expected: fixTr.expected } : {}),
+      fix: tr.fix,
+      expected: tr.expected,
       ...(docs ? { docs } : {}),
     };
   }

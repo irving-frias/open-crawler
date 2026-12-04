@@ -23,6 +23,8 @@ pub struct PageExtras {
     pub preconnect_or_preload: bool,
     pub p_count: usize,
     pub word_count: usize,
+    /// Short sample of the same visible text used by the readability parser.
+    pub text_sample: String,
     pub sentence_count: usize,
     pub question_headings: usize,
     pub url_has_underscore: bool,
@@ -179,6 +181,10 @@ impl PageExtras {
         // Visible text stats
         let visible = collect_visible_text(&document);
         extras.word_count = visible.split_whitespace().count();
+        extras.text_sample = visible.chars().take(500).collect::<String>();
+        if visible.chars().count() > 500 {
+            extras.text_sample.push('…');
+        }
         extras.sentence_count = count_sentences(&visible).max(1);
         extras.text_bytes = visible.len();
         extras.html_bytes = html.len();
@@ -2066,19 +2072,40 @@ pub fn run_all(seo: &SeoData, extras: &PageExtras, ctx: &AuditContext) -> Vec<Ch
 
     // ==================== AI READABILITY ====================
     let readability = seo.readability_score;
-    out.push(check(
+    let readability_message = match readability {
+        Some(r) => format!("Flesch reading ease: {r:.0}/100 (≥ 50 recommended)"),
+        None => format!(
+            "Not enough text to measure readability: {}/30 words",
+            extras.word_count
+        ),
+    };
+    let mut readability_check = check(
         "readability_score",
         "ai_readability",
         "warning",
         readability.map(|r| r >= 50.0).unwrap_or(false),
         2.0,
-        match readability {
-            Some(r) => format!("Flesch reading ease: {r:.0}/100 (≥ 50 recommended)"),
-            None => "Not enough text to measure readability".to_string(),
-        },
+        readability_message.clone(),
         "Simplify language and shorten sentences to raise readability.",
-        readability.map(|r| format!("{r:.0}/100")),
-    ));
+        Some(match readability {
+            Some(r) => format!("{r:.0}/100"),
+            None => format!("{}/30", extras.word_count),
+        }),
+    );
+    if readability.is_none() {
+        readability_check.examples = vec![SemanticIssue {
+            issue_type: "readability_score".to_string(),
+            severity: "warning".to_string(),
+            element: "body (visible text)".to_string(),
+            message: readability_message,
+            selector: Some("body".to_string()),
+            xpath: Some("/html/body".to_string()),
+            css_selector: Some("body".to_string()),
+            snippet: Some(extras.text_sample.clone()),
+            ..Default::default()
+        }];
+    }
+    out.push(readability_check);
     let fk_grade = readability.map(|r| (206.835 - r) / 7.2).unwrap_or(0.0);
     out.push(check(
         "flesch_kincaid_grade",
@@ -3568,6 +3595,29 @@ mod tests {
             &ctx("https://example.com/page"),
         );
         assert!(check(&out, "sectioned_content").passed);
+    }
+
+    #[test]
+    fn test_readability_insufficient_text_includes_count_and_excerpt() {
+        let html = "<!DOCTYPE html><html><body><p>Only three words</p>\
+                    <script>these script words are excluded</script>\
+                    <p hidden>hidden words are excluded too</p></body></html>";
+        let extras = PageExtras::extract(html, "https://example.com/page");
+        let out = run_all(
+            &SeoData::default(),
+            &extras,
+            &ctx("https://example.com/page"),
+        );
+        let result = check(&out, "readability_score");
+        assert!(!result.passed);
+        assert_eq!(result.evidence.as_deref(), Some("3/30"));
+        assert!(result.message.contains("3/30 words"));
+        assert_eq!(result.examples.len(), 1);
+        assert_eq!(
+            result.examples[0].snippet.as_deref(),
+            Some("Only three words")
+        );
+        assert_eq!(result.examples[0].selector.as_deref(), Some("body"));
     }
 
     #[test]

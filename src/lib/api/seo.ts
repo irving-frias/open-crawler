@@ -5,6 +5,8 @@ import type {
   SeoAuditResult,
   SeoOverview,
   SeoAuditProgress,
+  SeoIssueCount,
+  SeoIssuePageResult,
 } from './types';
 
 export function getSeoAudit(projectId: string, url: string): Promise<SeoAuditResult> {
@@ -17,6 +19,27 @@ export function runSeoAudit(pageId: string): Promise<SeoAuditResult> {
 
 export function getSeoOverview(projectId: string): Promise<SeoOverview> {
   return invoke<SeoOverview>('get_seo_overview', { projectId });
+}
+
+export function getSeoCategoryIssues(
+  projectId: string,
+  category: string
+): Promise<SeoIssueCount[]> {
+  return invoke<SeoIssueCount[]>('get_seo_category_issues', { projectId, category });
+}
+
+export function getSeoIssuePages(
+  projectId: string,
+  checkId: string,
+  page = 1,
+  pageSize = 10
+): Promise<SeoIssuePageResult> {
+  return invoke<SeoIssuePageResult>('get_seo_issue_pages', {
+    projectId,
+    checkId,
+    page,
+    pageSize,
+  });
 }
 
 export function getHealthScore(projectId: string): Promise<HealthScore> {

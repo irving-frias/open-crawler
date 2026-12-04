@@ -55,12 +55,12 @@ pub fn grade_for(score: f64) -> String {
 /// Site Health Score (E1.3 / M-06): the share of audited pages with no
 /// error-severity failed check, as a 0-100 number. `None` when nothing has
 /// been audited yet — no data is not a zero. The formula is published in the
-/// UI so a client can reproduce it: 100 × clean pages / audited pages.
-pub fn health_score(clean_pages: u32, total_pages: u32) -> Option<f64> {
+/// UI so a client can reproduce it: 100 × healthy pages / audited pages.
+pub fn health_score(healthy_pages: u32, total_pages: u32) -> Option<f64> {
     if total_pages == 0 {
         return None;
     }
-    let score = clean_pages as f64 / total_pages as f64 * 100.0;
+    let score = healthy_pages as f64 / total_pages as f64 * 100.0;
     Some((score * 10.0).round() / 10.0)
 }
 

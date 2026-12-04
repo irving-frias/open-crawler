@@ -852,6 +852,24 @@ impl<'a> CrawlRepo<'a> {
     /// — the annex must list them all. Examples are omitted on purpose
     /// (the annex is a compact table; the work list carries the detail).
     pub fn get_all_issue_counts(&self, project_id: &str) -> Result<Vec<SeoIssueCount>, AppError> {
+        self.get_issue_counts(project_id, None)
+    }
+
+    /// All opportunities in one category. Filtering happens before grouping so
+    /// a category is never limited to the checks present in the global top 15.
+    pub fn get_category_issue_counts(
+        &self,
+        project_id: &str,
+        category: &str,
+    ) -> Result<Vec<SeoIssueCount>, AppError> {
+        self.get_issue_counts(project_id, Some(category))
+    }
+
+    fn get_issue_counts(
+        &self,
+        project_id: &str,
+        category: Option<&str>,
+    ) -> Result<Vec<SeoIssueCount>, AppError> {
         type IssueCountRow = (
             String,
             String,
@@ -863,16 +881,18 @@ impl<'a> CrawlRepo<'a> {
             Option<String>,
         );
         let mut stmt = self.conn.prepare(
-            "SELECT category, severity, check_id, COUNT(*),
-                    COUNT(*) * CASE severity WHEN 'error' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END,
-                    MAX(message), MAX(guidance), MAX(evidence)
-             FROM seo_check_issues
-             WHERE project_id = ?1
-             GROUP BY category, severity, check_id
+            "SELECT i.category, i.severity, i.check_id, COUNT(*),
+                    COUNT(*) * CASE i.severity WHEN 'error' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END,
+                    MAX(i.message), MAX(i.guidance), MAX(i.evidence)
+             FROM seo_check_issues i
+             WHERE i.project_id = ?1 AND (?2 IS NULL OR i.category = ?2)
+               AND EXISTS (SELECT 1 FROM crawled_pages p
+                           WHERE p.id = i.page_id AND p.project_id = i.project_id)
+             GROUP BY i.category, i.severity, i.check_id
              ORDER BY 5 DESC, 4 DESC",
         )?;
         let rows: Vec<IssueCountRow> = stmt
-            .query_map(params![project_id], |row| {
+            .query_map(params![project_id, category], |row| {
                 Ok((
                     row.get(0)?,
                     row.get(1)?,
@@ -912,6 +932,62 @@ impl<'a> CrawlRepo<'a> {
                 },
             )
             .collect())
+    }
+
+    /// Pages affected by one failing check, worst SEO score first. The site
+    /// panel keeps this separate from the aggregate so large sites only load
+    /// a small page of URLs and evidence at a time.
+    pub fn get_issue_pages(
+        &self,
+        project_id: &str,
+        check_id: &str,
+        page: u32,
+        page_size: u32,
+    ) -> Result<crate::models::SeoIssuePageResult, AppError> {
+        let page = page.max(1);
+        let page_size = page_size.clamp(1, 100);
+        let offset = (page - 1) * page_size;
+        let total: u32 = self.conn.query_row(
+            "SELECT COUNT(*) FROM seo_check_issues i
+             JOIN crawled_pages p ON p.id = i.page_id AND p.project_id = i.project_id
+             WHERE i.project_id = ?1 AND i.check_id = ?2",
+            params![project_id, check_id],
+            |row| row.get(0),
+        )?;
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.url, p.title, p.seo_score,
+                    i.severity, i.message, i.guidance, i.evidence, i.examples_json
+             FROM seo_check_issues i
+             JOIN crawled_pages p ON p.id = i.page_id AND p.project_id = i.project_id
+             WHERE i.project_id = ?1 AND i.check_id = ?2
+             ORDER BY p.seo_score IS NULL, p.seo_score ASC, p.url ASC
+             LIMIT ?3 OFFSET ?4",
+        )?;
+        let pages = stmt
+            .query_map(params![project_id, check_id, page_size, offset], |row| {
+                let examples_json: Option<String> = row.get(8)?;
+                let examples = examples_json
+                    .and_then(|json| serde_json::from_str(&json).ok())
+                    .unwrap_or_default();
+                Ok(crate::models::SeoIssuePage {
+                    page_id: row.get(0)?,
+                    url: row.get(1)?,
+                    title: row.get(2)?,
+                    seo_score: row.get(3)?,
+                    severity: row.get(4)?,
+                    message: row.get(5)?,
+                    guidance: row.get(6)?,
+                    evidence: row.get(7)?,
+                    examples,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(crate::models::SeoIssuePageResult {
+            pages,
+            total,
+            page,
+            page_size,
+        })
     }
 
     /// Failing-page counts for the given check ids (F2-T03/F2-T04): one
@@ -983,20 +1059,26 @@ impl<'a> CrawlRepo<'a> {
             |r| r.get(0),
         )?;
         let pages_with_errors: u32 = self.conn.query_row(
-            "SELECT COUNT(DISTINCT page_id) FROM seo_check_issues
-             WHERE project_id = ?1 AND severity = 'error'",
+            "SELECT COUNT(DISTINCT i.page_id) FROM seo_check_issues i
+             JOIN crawled_pages p ON p.id = i.page_id AND p.project_id = i.project_id
+             WHERE i.project_id = ?1 AND i.severity = 'error' AND p.seo_score IS NOT NULL",
             params![project_id],
             |r| r.get(0),
         )?;
         let pages_with_issues: u32 = self.conn.query_row(
-            "SELECT COUNT(DISTINCT page_id) FROM seo_check_issues
-             WHERE project_id = ?1",
+            "SELECT COUNT(DISTINCT i.page_id) FROM seo_check_issues i
+             JOIN crawled_pages p ON p.id = i.page_id AND p.project_id = i.project_id
+             WHERE i.project_id = ?1 AND p.seo_score IS NOT NULL",
             params![project_id],
             |r| r.get(0),
         )?;
         let pages_with_warnings_only = pages_with_issues.saturating_sub(pages_with_errors);
         let clean_pages = total_pages.saturating_sub(pages_with_issues);
-        let score = crate::seo::score::health_score(clean_pages, total_pages);
+        // Health is the share of audited pages with no error-severity failure.
+        // Warnings/info are surfaced as their own count and must not drag the
+        // score to zero on pages that only have minor findings.
+        let healthy_pages = total_pages.saturating_sub(pages_with_errors);
+        let score = crate::seo::score::health_score(healthy_pages, total_pages);
         let band = score.map(|s| crate::seo::score::health_band(s).to_string());
 
         // History: one point per snapshot, oldest first, at most the 12 most

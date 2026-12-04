@@ -251,6 +251,34 @@ pub async fn get_seo_overview(
     with_repo(&state, move |repo| repo.get_seo_overview(&project_id)).await
 }
 
+/// Every failing check in one category, not just the global top 15.
+#[tauri::command]
+pub async fn get_seo_category_issues(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+    category: String,
+) -> Result<Vec<crate::models::SeoIssueCount>, AppError> {
+    with_repo(&state, move |repo| {
+        repo.get_category_issue_counts(&project_id, &category)
+    })
+    .await
+}
+
+/// A paginated work list of pages affected by one failing check.
+#[tauri::command]
+pub async fn get_seo_issue_pages(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+    check_id: String,
+    page: u32,
+    page_size: u32,
+) -> Result<crate::models::SeoIssuePageResult, AppError> {
+    with_repo(&state, move |repo| {
+        repo.get_issue_pages(&project_id, &check_id, page, page_size)
+    })
+    .await
+}
+
 /// Site Health Score (E1.3 / M-06): one 0-100 number for the whole site,
 /// with its breakdown and per-snapshot history.
 #[tauri::command]

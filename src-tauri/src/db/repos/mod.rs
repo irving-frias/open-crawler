@@ -2744,7 +2744,9 @@ mod tests {
                  VALUES ('pg2', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
                         ('pg3', 'p1', 'meta', 'error', 'missing_title', 'm', 'g'),
                         ('pg4', 'p1', 'meta', 'error', 'missing_h1', 'm', 'g'),
-                        ('pg4', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g');",
+                        ('pg4', 'p1', 'accessibility', 'warning', 'img_no_alt', 'm', 'g'),
+                        ('pg5', 'p1', 'meta', 'error', 'unaudited_page', 'm', 'g'),
+                        ('deleted-page', 'p1', 'meta', 'error', 'orphaned_issue', 'm', 'g');",
             )
             .unwrap();
 
@@ -2753,8 +2755,8 @@ mod tests {
         assert_eq!(health.clean_pages, 1);
         assert_eq!(health.pages_with_errors, 2);
         assert_eq!(health.pages_with_warnings_only, 1);
-        assert_eq!(health.score, Some(25.0));
-        assert_eq!(health.band.as_deref(), Some("poor"));
+        assert_eq!(health.score, Some(50.0));
+        assert_eq!(health.band.as_deref(), Some("fair"));
         assert!(health.history.is_empty());
 
         // Two snapshots: the older one half-clean, the newer one fully clean.
@@ -2777,6 +2779,75 @@ mod tests {
         assert_eq!(health.history[0].score, Some(50.0));
         assert_eq!(health.history[1].snapshot_time, "2026-02-01T00:00:00Z");
         assert_eq!(health.history[1].score, Some(100.0));
+    }
+
+    #[test]
+    fn test_category_opportunities_and_issue_pages_are_paginated() {
+        let repo = test_repo();
+        let mut a = page("pg1", "https://x.com/a", Some("A"), 200, true);
+        a.seo_score = Some(95.0);
+        let mut b = page("pg2", "https://x.com/b", Some("B"), 200, true);
+        b.seo_score = Some(80.0);
+        let mut c = page("pg3", "https://x.com/c", Some("C"), 200, true);
+        c.seo_score = Some(40.0);
+        repo.save_results_batch(&[a, b, c]).unwrap();
+
+        let examples = serde_json::to_string(&vec![crate::crawler::parser::SemanticIssue {
+            issue_type: "readability_score".to_string(),
+            severity: "warning".to_string(),
+            element: "body (visible text)".to_string(),
+            message: "Not enough text".to_string(),
+            snippet: Some("Exact visible text".to_string()),
+            ..Default::default()
+        }])
+        .unwrap();
+        for page_id in ["pg1", "pg2", "pg3"] {
+            repo.conn
+                .execute(
+                    "INSERT INTO seo_check_issues
+                     (page_id, project_id, category, severity, check_id, message, guidance, evidence, examples_json)
+                     VALUES (?1, 'p1', 'ai_readability', 'warning', 'readability_score', 'm', 'g', '12/30', ?2)",
+                    rusqlite::params![page_id, examples],
+                )
+                .unwrap();
+        }
+        repo.conn
+            .execute_batch(
+                "INSERT INTO seo_check_issues (page_id, project_id, category, severity, check_id, message, guidance)
+                 VALUES ('pg1', 'p1', 'meta', 'info', 'meta_opportunity', 'm', 'g'),
+                        ('missing', 'p1', 'ai_readability', 'warning', 'readability_score', 'm', 'g');",
+            )
+            .unwrap();
+
+        let issues = repo
+            .get_category_issue_counts("p1", "ai_readability")
+            .unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].id, "readability_score");
+        assert_eq!(issues[0].occurrences, 3, "orphan rows must be ignored");
+        assert!(repo
+            .get_category_issue_counts("p1", "security")
+            .unwrap()
+            .is_empty());
+
+        let first = repo
+            .get_issue_pages("p1", "readability_score", 1, 2)
+            .unwrap();
+        assert_eq!(first.total, 3);
+        assert_eq!(first.pages.len(), 2);
+        assert_eq!(first.pages[0].page_id, "pg3", "worst score first");
+        assert_eq!(first.pages[1].page_id, "pg2");
+        assert_eq!(first.pages[0].evidence.as_deref(), Some("12/30"));
+        assert_eq!(
+            first.pages[0].examples[0].snippet.as_deref(),
+            Some("Exact visible text")
+        );
+
+        let second = repo
+            .get_issue_pages("p1", "readability_score", 2, 2)
+            .unwrap();
+        assert_eq!(second.pages.len(), 1);
+        assert_eq!(second.pages[0].page_id, "pg1");
     }
 
     #[test]

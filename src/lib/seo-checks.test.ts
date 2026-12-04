@@ -48,6 +48,15 @@ describe('localizeSeoCheck', () => {
     );
     expect(empty.message).toMatch(/text/i);
 
+    const measured = localizeSeoCheck(
+      'readability_score',
+      'Not enough text to measure readability: 12/30 words',
+      'Add text',
+      '12/30'
+    );
+    expect(measured.message).toContain('12/30 words');
+    expect(measured.guidance).toContain('at least 30 words');
+
     const scored = localizeSeoCheck(
       'readability_score',
       'Flesch reading ease: 62',

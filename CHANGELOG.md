@@ -4,6 +4,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-03
+
+Feature release with deeper SEO diagnostics, new crawl and reporting workflows,
+and substantial scalability and UI improvements.
+
+### Added
+
+- JavaScript rendering with system Chrome, custom CSS/XPath/regex extraction,
+  URL-list and sitemap crawl modes, XML sitemap generation, and MCP automation.
+- Field Core Web Vitals from CrUX (p75 LCP, INP and CLS), AI-visibility checks,
+  prioritized SEO recommendations, and internal-linking analysis.
+- Site Health Score history and complete per-category improvement opportunities,
+  with paginated affected pages and per-page readability evidence.
+- White-label PDF reports with localized content, custom branding, detailed
+  recommendations, and a Chrome headless renderer.
+- Snapshot alerts for new errors and broken links, with desktop and Telegram
+  notifications.
+- Redesigned application frame and shared UI components, keyboard shortcuts,
+  command palette, contextual navigation, and accessibility improvements.
+
+### Changed
+
+- Large-crawl storage and query performance: HTML spooled to disk, compact audit
+  skeletons, batched SQLite writes, larger caches, and materialized SEO counters.
+- Faster re-audits, PageSpeed processing, XLSX exports, duplicate clustering,
+  and paginated analysis views.
+- SvelteKit 3 and refreshed Rust/frontend dependencies.
+
+### Fixed
+
+- Health Score now measures audited pages without error-severity failed checks;
+  warnings and informational checks no longer incorrectly force a score of zero.
+- PDF text encoding, Android desktop-plugin compilation, report opening through
+  the system opener, and crawl resume/retry behavior.
+
 ## [1.0.1] - 2026-11-24
 
 Patch release after three months paused. No new features.
@@ -88,6 +123,7 @@ Third milestone release. 10 desktop platforms + Android APK/AAB.
 
 - Clippy `-D warnings` issues in link analysis ordering.
 
+[1.1.0]: https://github.com/irving-frias/open-crawler/releases/tag/v1.1.0
 [1.0.1]: https://github.com/irving-frias/open-crawler/releases/tag/v1.0.1
 [1.0.0]: https://github.com/irving-frias/open-crawler/releases/tag/v1.0.0
 [0.3.0]: https://github.com/irving-frias/open-crawler/releases/tag/0.3.0

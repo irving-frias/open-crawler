@@ -459,6 +459,25 @@ export interface SeoIssueCount {
   examples?: SemanticIssue[];
 }
 
+export interface SeoIssuePage {
+  page_id: string;
+  url: string;
+  title?: string | null;
+  seo_score?: number | null;
+  severity: string;
+  message: string;
+  guidance: string;
+  evidence?: string | null;
+  examples?: SemanticIssue[];
+}
+
+export interface SeoIssuePageResult {
+  pages: SeoIssuePage[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
 export interface SeoOverview {
   audited_pages: number;
   total_pages: number;

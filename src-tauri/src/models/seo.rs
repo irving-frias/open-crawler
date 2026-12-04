@@ -77,7 +77,7 @@ pub struct HealthScore {
     pub band: Option<String>,
     /// Audited pages (seo_score present).
     pub total_pages: u32,
-    /// Audited pages with no error-severity failed check.
+    /// Audited pages with no failed check at all (clean).
     pub clean_pages: u32,
     /// Audited pages with at least one error-severity failed check.
     pub pages_with_errors: u32,
@@ -86,6 +86,30 @@ pub struct HealthScore {
     /// One point per snapshot, oldest first (at most 12, the retention
     /// default). Points with no audited pages carry `score: None`.
     pub history: Vec<HealthPoint>,
+}
+
+/// One page affected by a failing check, loaded on demand from the site panel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoIssuePage {
+    pub page_id: String,
+    pub url: String,
+    pub title: Option<String>,
+    pub seo_score: Option<f64>,
+    pub severity: String,
+    pub message: String,
+    pub guidance: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub examples: Vec<crate::crawler::parser::SemanticIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SeoIssuePageResult {
+    pub pages: Vec<SeoIssuePage>,
+    pub total: u32,
+    pub page: u32,
+    pub page_size: u32,
 }
 
 /// One Health Score value in time, from a crawl snapshot.

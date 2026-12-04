@@ -4,18 +4,27 @@
   import { m } from '#lib/paraglide/messages.js';
   import {
     getSeoOverview,
+    getSeoCategoryIssues,
+    getSeoIssuePages,
     getHealthScore,
     runSeoAuditAll,
     getSeoAuditStatus,
     stopSeoAudit,
   } from '#lib/api/seo.ts';
-  import type { SeoOverview, HealthScore, SeoAuditProgress } from '#lib/api/types.ts';
+  import type {
+    SeoOverview,
+    HealthScore,
+    SeoAuditProgress,
+    SeoIssueCount,
+    SeoIssuePage,
+  } from '#lib/api/types.ts';
   import { localizeSeoCheck } from '#lib/seo-checks.ts';
   import { seoScoreColor } from '#lib/seo-ui.ts';
   import { cn } from '#lib/utils.js';
   import SeverityBadge from '#lib/components/SeverityBadge.svelte';
   import SeoScoreRing from '#lib/features/seo/SeoScoreRing.svelte';
   import ReportDialog from '#lib/features/seo/ReportDialog.svelte';
+  import { navigation } from '#lib/navigation.svelte.ts';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -57,17 +66,49 @@
     return CATEGORY_LABELS[category]?.() ?? category;
   }
 
-  /** Category selected by clicking a category row; filters the top issues (T16). */
+  /** The selected category loads its own complete aggregate, not the global top 15. */
   let selectedCategory = $state<string | null>(null);
+  let categoryIssues = $state<SeoIssueCount[] | null>(null);
+  let categoryIssuesLoading = $state(false);
+  let categoryIssuesError = $state('');
+  let categoryIssuesSeq = 0;
 
   const visibleIssues = $derived(
-    overview && selectedCategory
-      ? overview.top_issues.filter((issue) => issue.category === selectedCategory)
-      : (overview?.top_issues ?? [])
+    selectedCategory ? (categoryIssues ?? []) : (overview?.top_issues ?? [])
   );
 
+  async function loadCategoryIssues(category: string) {
+    const seq = ++categoryIssuesSeq;
+    categoryIssuesLoading = true;
+    categoryIssuesError = '';
+    try {
+      const rows = await getSeoCategoryIssues(projectId, category);
+      if (seq !== categoryIssuesSeq || selectedCategory !== category) return;
+      categoryIssues = rows;
+    } catch (e) {
+      if (seq === categoryIssuesSeq && selectedCategory === category) {
+        categoryIssuesError = String(e);
+      }
+    } finally {
+      if (seq === categoryIssuesSeq) categoryIssuesLoading = false;
+    }
+  }
+
+  function clearCategory() {
+    selectedCategory = null;
+    categoryIssues = null;
+    categoryIssuesError = '';
+    categoryIssuesSeq++;
+  }
+
   function toggleCategory(category: string): void {
-    selectedCategory = selectedCategory === category ? null : category;
+    if (selectedCategory === category) {
+      clearCategory();
+      return;
+    }
+    selectedCategory = category;
+    categoryIssues = null;
+    void loadCategoryIssues(category);
   }
 
   function scoreColor(score: number): string {
@@ -114,6 +155,10 @@
       return;
     }
     const seq = ++overviewSeq;
+    clearCategory();
+    expandedIssues = new Set();
+    issuePages = {};
+    issuePageRequests = {};
     rerunning = false;
     rerunProgress = null;
     loading = true;
@@ -171,6 +216,10 @@
       const data = await getSeoOverview(projectId);
       if (current !== overviewSeq) return;
       overview = data;
+      expandedIssues = new Set();
+      issuePages = {};
+      issuePageRequests = {};
+      if (selectedCategory) void loadCategoryIssues(selectedCategory);
       // Health loads independently: a failure here must not blank the overview.
       loadHealth(current);
     } catch (e) {
@@ -231,12 +280,63 @@
     }
   }
 
+  interface IssuePagesState {
+    items: SeoIssuePage[];
+    total: number;
+    page: number;
+    loading: boolean;
+    error: string;
+  }
+
   let expandedIssues = $state<Set<string>>(new Set());
+  let issuePages = $state<Record<string, IssuePagesState>>({});
+  let issuePageRequests: Record<string, symbol> = {};
+
+  async function loadIssuePages(id: string, page: number) {
+    const request = Symbol(id);
+    issuePageRequests[id] = request;
+    const requestedProject = projectId;
+    const previous = issuePages[id];
+    issuePages[id] = {
+      items: previous?.items ?? [],
+      total: previous?.total ?? 0,
+      page: previous?.page ?? 0,
+      loading: true,
+      error: '',
+    };
+    try {
+      const result = await getSeoIssuePages(requestedProject, id, page, 10);
+      if (issuePageRequests[id] !== request || requestedProject !== projectId) return;
+      const current = issuePages[id];
+      const merged = page === 1 ? result.pages : [...(current?.items ?? []), ...result.pages];
+      const unique = [...new Map(merged.map((item) => [item.page_id, item])).values()];
+      issuePages[id] = {
+        items: unique,
+        total: result.total,
+        page: result.page,
+        loading: false,
+        error: '',
+      };
+    } catch (e) {
+      if (issuePageRequests[id] !== request || requestedProject !== projectId) return;
+      issuePages[id] = {
+        items: previous?.items ?? [],
+        total: previous?.total ?? 0,
+        page: previous?.page ?? 0,
+        loading: false,
+        error: String(e),
+      };
+    }
+  }
 
   function toggleIssue(id: string) {
     const next = new Set(expandedIssues);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+      if (!issuePages[id]) void loadIssuePages(id, 1);
+    }
     expandedIssues = next;
   }
 
@@ -442,31 +542,36 @@
                 {/each}
               </div>
               {#if selectedCategory}
-                <button
-                  type="button"
-                  class="seo-site-filter-clear"
-                  onclick={() => (selectedCategory = null)}
-                >
+                <button type="button" class="seo-site-filter-clear" onclick={clearCategory}>
                   {m['seo.site.clear_filter']({ category: categoryLabel(selectedCategory) })}
                 </button>
               {/if}
             </div>
           {/if}
 
-          {#if overview.top_issues.length > 0}
+          {#if selectedCategory || overview.top_issues.length > 0}
             <div class="seo-site-section">
-              <h4 class="seo-site-title">{m['seo.site.top_issues']()}</h4>
+              <h4 class="seo-site-title">
+                {selectedCategory
+                  ? m['seo.site.category_opportunities']({
+                      category: categoryLabel(selectedCategory),
+                    })
+                  : m['seo.site.top_issues']()}
+              </h4>
               <p class="seo-site-order-note">{m['seo.site.ordered_by_impact']()}</p>
-              {#if visibleIssues.length === 0}
+              {#if selectedCategory && categoryIssuesLoading && !categoryIssues}
+                <div class="seo-site-issues">
+                  <Skeleton class="h-16 w-full" />
+                  <Skeleton class="h-16 w-full" />
+                </div>
+              {:else if selectedCategory && categoryIssuesError}
+                <p class="seo-site-error">{categoryIssuesError}</p>
+              {:else if visibleIssues.length === 0}
                 <p class="seo-site-empty">
                   {m['seo.site.no_issues_in_category']({
                     category: categoryLabel(selectedCategory ?? ''),
                   })}
-                  <button
-                    type="button"
-                    class="seo-site-filter-clear"
-                    onclick={() => (selectedCategory = null)}
-                  >
+                  <button type="button" class="seo-site-filter-clear" onclick={clearCategory}>
                     {m['seo.site.clear_filter_only']()}
                   </button>
                 </p>
@@ -564,6 +669,57 @@
                                 {/each}
                               </div>
                             {/if}
+                            <div class="seo-affected-pages">
+                              <div class="seo-affected-head">
+                                <span>{m['seo.site.affected_pages']()}</span>
+                                {#if issuePages[issue.id]?.total}
+                                  <span>
+                                    {m['seo.site.pages_loaded']({
+                                      loaded: issuePages[issue.id].items.length,
+                                      total: issuePages[issue.id].total,
+                                    })}
+                                  </span>
+                                {/if}
+                              </div>
+                              {#if issuePages[issue.id]?.error}
+                                <p class="seo-site-error">{issuePages[issue.id].error}</p>
+                              {/if}
+                              {#each issuePages[issue.id]?.items ?? [] as affected (affected.page_id)}
+                                <button
+                                  type="button"
+                                  class="seo-affected-page"
+                                  onclick={() => navigation.goToDetail(affected.page_id)}
+                                  title={m['seo.site.open_page']({ url: affected.url })}
+                                >
+                                  <span class="seo-affected-page-text">
+                                    <strong>{affected.title || affected.url}</strong>
+                                    <small>{affected.url}</small>
+                                  </span>
+                                  <span
+                                    class="seo-affected-page-score"
+                                    style="color: {scoreColor(affected.seo_score ?? 0)}"
+                                  >
+                                    {affected.seo_score == null
+                                      ? '—'
+                                      : Math.round(affected.seo_score)}
+                                  </span>
+                                </button>
+                              {/each}
+                              {#if issuePages[issue.id]?.loading}
+                                <Skeleton class="h-9 w-full" />
+                              {/if}
+                              {#if (issuePages[issue.id]?.items.length ?? 0) < (issuePages[issue.id]?.total ?? 0)}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onclick={() =>
+                                    loadIssuePages(issue.id, (issuePages[issue.id]?.page ?? 0) + 1)}
+                                  disabled={issuePages[issue.id]?.loading}
+                                >
+                                  {m['comparator.show_more']()}
+                                </Button>
+                              {/if}
+                            </div>
                           </div>
                         {/if}
                       </div>
@@ -963,6 +1119,67 @@
     margin-top: 8px;
     padding-top: 8px;
     border-top: 1px dashed var(--border, var(--bg-card));
+  }
+
+  .seo-affected-pages {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: min(100%, 420px);
+    padding-top: 4px;
+  }
+
+  .seo-affected-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .seo-affected-page {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--border, var(--bg-card));
+    border-radius: 7px;
+    background: var(--bg-card);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .seo-affected-page:hover {
+    border-color: var(--accent);
+  }
+
+  .seo-affected-page-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    font-size: 0.74rem;
+  }
+
+  .seo-affected-page-text strong,
+  .seo-affected-page-text small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .seo-affected-page-text small {
+    color: var(--text-muted);
+    font-size: 0.66rem;
+  }
+
+  .seo-affected-page-score {
+    flex-shrink: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
   }
 
   .seo-fix-block {
