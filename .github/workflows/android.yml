@@ -18,6 +18,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      # Gradle 8.14 (wrapper) does not support the runner's default JDK 25
+      # ("Unsupported class file major version 69"), so pin the JDK the same
+      # way release.yml does.
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
