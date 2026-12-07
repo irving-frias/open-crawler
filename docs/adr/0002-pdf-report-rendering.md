@@ -37,7 +37,7 @@ El spike F0-T02 investigó tres enfoques (evidencia en `TASKS_PDF_REPORT.md`):
    is required for browser startup"); queda pendiente en CI o en la
    máquina de Irving (ver "Verificación" abajo).
 3. **krilla** (crate Rust de laurenzv, la misma persona detrás de typst).
-   MSRV 1.92 (igual que el pin del repo), tagged PDF y modo validado
+   MSRV 1.92 (por debajo del pin 1.94 del repo), tagged PDF y modo validado
    PDF/UA-1 (outline y título obligatorios, ToUnicode,
    `SerializeSettings.enable_tagging`), versión actual 0.8.2. Pero NO hace
    layout: sin text wrapping, tablas, paginación ni headers/footers. Habría

@@ -468,3 +468,28 @@ Migración híbrida aprobada: **oxc para JS/TS y formato**, ESLint solo para
   `bun run test` 67 OK, `bun run build` OK, `bun audit` sin vulnerabilidades.
 - Si se quiere más cobertura: activar `suspicious`/`style` en `.oxlintrc.json`
   (añade ~34 warnings, p. ej. `no-shadow`) o type-aware con `tsrs`/`tsgolint`.
+
+## Versiones de Tauri: npm ↔ Rust (obligatorio alinear)
+
+El CLI de Tauri **aborta el build** si la versión npm y la crate Rust no coinciden
+en major/minor (`@tauri-apps/api` ↔ `tauri`, `@tauri-apps/plugin-*` ↔
+`tauri-plugin-*`):
+
+```
+Found version mismatched Tauri packages...
+tauri (v2.12.7) : @tauri-apps/api (v2.13.0)
+```
+
+Regla: al actualizar paquetes npm hay que actualizar también las crates en
+`Cargo.lock` (y al revés). Ambos lockfiles se commitean y el CI usa
+`bun install --frozen-lockfile` + `cargo --locked`. Para subir una crate concreta:
+`cargo update -p tauri-plugin-dialog --precise 2.9.0` (el `cargo update` a secas
+puede no ver la versión si el índice local está cacheado). Comprobar el resultado
+con `bun tauri info` (lista las parejas npm/Rust).
+
+- **Incidente 2026-12** (run de CI con `tauri-action`): `@tauri-apps/api` 2.13.0,
+  `plugin-fs` 2.8.0 y `plugin-dialog` 2.9.0 vs crates `tauri` 2.12.7,
+  `tauri-plugin-fs` 2.7.1, `tauri-plugin-dialog` 2.8.4. Fix: crates a
+  2.13.0 / 2.8.0 / 2.9.0 y `rust-toolchain.toml` 1.92.0 → **1.94.0** (MSRV de
+  plugin-fs 2.8 / plugin-dialog 2.9; `rust-version` en `Cargo.toml` también a
+  1.94). El pin `typos-dict = "=0.14.0"` se mantiene (0.14.1+ pide 1.95).
