@@ -44,6 +44,11 @@ pub enum AppError {
     #[error("{0}")]
     Sitemap(String),
 
+    /// PDF-report errors (e.g. opening the exported file) are user-facing
+    /// toasts, so the message passes through verbatim like `Sitemap`.
+    #[error("{0}")]
+    Report(String),
+
     #[error("Archive error: {0}")]
     Archive(#[from] zip::result::ZipError),
 }

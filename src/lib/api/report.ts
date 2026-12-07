@@ -31,6 +31,13 @@ export function exportReportPdf(
   return invoke<ReportExportResult>('export_report_pdf', { projectId, options, filePath });
 }
 
+/** Opens an exported report with the OS default handler. Done in the backend:
+ * the `opener` plugin's `openPath` is limited by the capability scope, which
+ * cannot cover the arbitrary folder picked in the save dialog. */
+export function openReportPdf(path: string): Promise<void> {
+  return invoke<void>('open_report_pdf', { path });
+}
+
 /** Localizes the work-list issues with the app's check translations, so the
  * PDF list follows the selected language instead of the stored English. */
 export function localizeWorklistIssues(issues: SeoIssueCount[]): LocalizedReportIssue[] {

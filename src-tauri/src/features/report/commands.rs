@@ -278,6 +278,43 @@ pub(crate) async fn export_report_pdf_inner(
     Ok(ReportExportResult { path: file_path })
 }
 
+/// Opens an exported report with the OS default handler.
+///
+/// This lives in the backend on purpose: `openPath` from
+/// `@tauri-apps/plugin-opener` enforces the capability scope, and
+/// `opener:allow-open-path` has no static allowlist we could match — the save
+/// dialog lets the user pick any folder (Documents, Desktop, external drive),
+/// so the webview got "Not allowed to open path ...". The Rust side of the
+/// plugin has no scope check, and only PDF files that already exist are
+/// accepted.
+#[tauri::command]
+pub fn open_report_pdf(app: tauri::AppHandle, path: String) -> Result<(), AppError> {
+    validate_report_path(&path)?;
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| AppError::Report(format!("No se pudo abrir el informe: {e}")))
+}
+
+/// Rejects anything that is not an existing `.pdf` file, so the command cannot
+/// be used to launch arbitrary files or programs from the webview.
+fn validate_report_path(path: &str) -> Result<(), AppError> {
+    let p = std::path::Path::new(path);
+    let is_pdf = p
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+    if !is_pdf {
+        return Err(AppError::Report(format!(
+            "Solo se pueden abrir informes PDF: {path}"
+        )));
+    }
+    if !p.is_file() {
+        return Err(AppError::Report(format!("El informe no existe: {path}")));
+    }
+    Ok(())
+}
+
 /// Decodes a `data:image/...;base64,...` URL into raw bytes; `None` when the
 /// value is not a well-formed base64 data URL (the report then omits the logo).
 fn decode_data_url(data_url: &str) -> Option<Vec<u8>> {
@@ -492,5 +529,29 @@ mod tests {
         assert_eq!(bytes, b"hello");
         assert!(decode_data_url("not-a-data-url").is_none());
         assert!(decode_data_url("data:image/png;base64,!!!").is_none());
+    }
+
+    #[test]
+    fn test_validate_report_path_only_accepts_existing_pdfs() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("informe.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4").unwrap();
+        assert!(validate_report_path(pdf.to_str().unwrap()).is_ok());
+
+        // Extension matching is case-insensitive (save dialogs may uppercase it).
+        let upper = dir.path().join("INFORME.PDF");
+        std::fs::write(&upper, b"%PDF-1.4").unwrap();
+        assert!(validate_report_path(upper.to_str().unwrap()).is_ok());
+
+        let txt = dir.path().join("informe.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        assert!(validate_report_path(txt.to_str().unwrap()).is_err());
+
+        let no_ext = dir.path().join("informe");
+        std::fs::write(&no_ext, b"%PDF-1.4").unwrap();
+        assert!(validate_report_path(no_ext.to_str().unwrap()).is_err());
+
+        let missing = dir.path().join("no-existe.pdf");
+        assert!(validate_report_path(missing.to_str().unwrap()).is_err());
     }
 }

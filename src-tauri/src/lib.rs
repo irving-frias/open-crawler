@@ -303,6 +303,7 @@ pub fn run() {
             crate::commands::export_full,
             crate::commands::export_sitemap,
             crate::commands::export_report_pdf,
+            crate::commands::open_report_pdf,
             // transfer
             crate::transfer::commands::export_package,
             crate::transfer::commands::import_package,
