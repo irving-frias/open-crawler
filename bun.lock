@@ -54,6 +54,7 @@
   },
   "overrides": {
     "cookie": "^2.0.0",
+    "minimatch": "^11.0.10",
     "nanoid": "^3.3.17",
     "runed": "^0.38.0",
   },
