@@ -1,3 +1,5 @@
+import { cssVar } from '#lib/theme.js';
+
 export interface ChartTheme {
   text: string;
   textSecondary: string;
@@ -8,42 +10,19 @@ export interface ChartTheme {
   tooltipBorder: string;
 }
 
-const FALLBACK: ChartTheme = {
-  text: '#e1e3e6',
-  textSecondary: '#a6a7ab',
-  textMuted: '#5c5f66',
-  grid: '#2e333c',
-  accent: '#667eea',
-  tooltipBg: '#1b1e24',
-  tooltipBorder: '#2e333c',
-};
-
-function cssVar(name: string, fallback: string): string {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
-}
-
 export function getChartTheme(): ChartTheme {
   return {
-    text: cssVar('--text', FALLBACK.text),
-    textSecondary: cssVar('--text-secondary', FALLBACK.textSecondary),
-    textMuted: cssVar('--text-muted', FALLBACK.textMuted),
-    grid: cssVar('--border', FALLBACK.grid),
-    accent: cssVar('--accent', FALLBACK.accent),
-    tooltipBg: cssVar('--bg-card', FALLBACK.tooltipBg),
-    tooltipBorder: cssVar('--border', FALLBACK.tooltipBorder),
+    text: cssVar('--text'),
+    textSecondary: cssVar('--text-secondary'),
+    textMuted: cssVar('--text-muted'),
+    grid: cssVar('--chart-grid'),
+    accent: cssVar('--accent'),
+    tooltipBg: cssVar('--bg-card'),
+    tooltipBorder: cssVar('--border'),
   };
 }
 
-export function resolveColor(value: string | undefined): string {
-  if (!value) return '';
-  const match = /var\((--[\w-]+)(?:\s*,\s*([^)]+))?\)/.exec(value.trim());
-  if (match) {
-    const resolved = cssVar(match[1], match[2]?.trim() || '');
-    if (resolved) return resolved;
-  }
-  return value;
-}
+export { resolveColor } from '#lib/theme.js';
 
 export function fontFamily(): string {
   return (

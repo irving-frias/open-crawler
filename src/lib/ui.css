@@ -1,8 +1,10 @@
 /* ============================================
-   Open Crawler — Neumorphic (soft-UI) utilities
+   Open Crawler — Surface utilities
+   Theme values are defined only in tokens.css.
    Defined as @utility so Tailwind variants
    (data-active:, aria-expanded:, active:, hover:)
-   work with them.
+   work with them. The historical neu-* names are
+   retained as aliases for subtle flat elevation.
    ============================================ */
 
 @utility neu-raised-sm {
@@ -42,7 +44,7 @@
   backdrop-filter: var(--surface-blur, none);
 }
 
-/* Raised surfaces sink when pressed */
+/* Subtle pressed feedback, without inset neumorphic wells. */
 @layer components {
   [class*='neu-raised'] {
     transition:
@@ -51,12 +53,12 @@
   }
 
   [class*='neu-raised']:active {
-    box-shadow: var(--neu-pressed-sm);
+    box-shadow: var(--shadow-xs);
   }
 }
 
-/* Sonner toasts — elevated neumorphic chips */
+/* Sonner toasts — elevated, bordered chips. */
 [data-sonner-toast] {
   box-shadow: var(--neu-float);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
 }

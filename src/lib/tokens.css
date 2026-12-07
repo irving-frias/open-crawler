@@ -7,73 +7,77 @@
 /* ---- Dark theme (default fallback) ---- */
 :root,
 [data-theme='dark'] {
-  --bg-deep: #14161a;
-  --bg-card: #1b1e24;
-  --bg-hover: #242832;
-  --bg-input: #101216;
-  --bg-sidebar: #171a20;
+  --bg-deep: #0b1220;
+  --bg-card: #111b2e;
+  --bg-hover: #1a2940;
+  --bg-input: #0b1220;
+  --bg-sidebar: #0e1728;
 
-  --border: #2c313c;
-  --border-muted: #3d4450;
-  --border-strong: #4a5261;
-  --border-focus: #667eea;
+  --border: #6b7f9b;
+  --border-muted: #34445c;
+  --border-strong: #7a8da5;
+  --border-focus: #5eead4;
 
-  --text: #e6e8eb;
-  --text-secondary: #a7abb3;
-  /* AA: 5.61:1 sobre --bg-card y 4.95:1 sobre --bg-hover (ver docs/ui/ACCESSIBILITY.md) */
-  --text-muted: #9096a0;
-  --text-inverse: #14161a;
+  --text: #f1f5f9;
+  --text-secondary: #c2cddc;
+  --text-muted: #9aa9bd;
+  --text-inverse: #0b1220;
 
   /* --accent se usa como TEXTO (enlaces, iconos): cumple AA sobre todas las
      superficies del tema. Los rellenos con texto blanco usan --accent-solid. */
-  --accent: #7c8ef0;
-  --accent-hover: #8b9bf2;
-  --accent-solid: #5568d8;
-  --accent-solid-hover: #4f63cf;
-  --accent-subtle: rgba(124, 142, 240, 0.14);
-  --accent-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  --accent: #5eead4;
+  --accent-hover: #99f6e4;
+  --accent-solid: #0f766e;
+  --accent-solid-hover: #115e59;
+  --accent-subtle: #173b3d;
+  --accent-gradient: linear-gradient(135deg, #0f766e 0%, #155e75 100%);
 
-  --success: #51cf66;
-  --success-subtle: rgba(81, 207, 102, 0.12);
-  --warning: #ffd43b;
-  --warning-subtle: rgba(255, 212, 59, 0.12);
-  --danger: #ff6b6b;
-  --danger-subtle: rgba(255, 107, 107, 0.12);
-  --info: #74c0fc;
-  --info-subtle: rgba(116, 192, 252, 0.12);
-  --purple: #b197fc;
-  --purple-subtle: rgba(177, 151, 252, 0.12);
-  --orange: #ff922b;
+  --success: #6ee7b7;
+  --success-subtle: #12352f;
+  --warning: #fcd34d;
+  --warning-subtle: #3b321b;
+  --danger: #fda4af;
+  --danger-subtle: #40222d;
+  --info: #7dd3fc;
+  --info-subtle: #15334a;
+  --purple: #c4b5fd;
+  --purple-subtle: #2e2947;
+  --orange: #fdba74;
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 4px 10px rgba(0, 0, 0, 0.28);
-  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.35);
+  --shadow-xs: 0 1px 2px #050a1440;
+  --shadow-sm: 0 1px 3px #050a1459;
+  --shadow-md: 0 4px 12px #050a1459;
+  --shadow-lg: 0 16px 36px #050a1466;
+  --shadow-sticky: 0 2px 8px #050a1433;
+  --shadow-navigation: 0 -4px 20px #050a1433;
+  --shadow-inspector: -16px 0 48px #050a1433;
+  --overlay-scrim: #020617b3;
 
-  /* Elevation (flat, professional) */
-  --neu-hi: #262b34;
-  --neu-lo: #0c0e12;
-  --neu-raised-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --neu-raised-md: 0 2px 4px rgba(0, 0, 0, 0.28), 0 6px 14px rgba(0, 0, 0, 0.22);
-  --neu-raised-lg: 0 4px 8px rgba(0, 0, 0, 0.26), 0 12px 28px rgba(0, 0, 0, 0.26);
-  --neu-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.25);
-  --neu-pressed-sm: inset 0 1px 2px rgba(0, 0, 0, 0.2);
-  --neu-float: 0 8px 20px rgba(0, 0, 0, 0.35), 0 16px 48px rgba(0, 0, 0, 0.4);
+  /* Elevación discreta: los aliases conservan compatibilidad con ui.css. */
+  --neu-hi: #1a2940;
+  --neu-lo: #050a14;
+  --neu-raised-sm: var(--shadow-xs);
+  --neu-raised-md: var(--shadow-sm);
+  --neu-raised-lg: var(--shadow-md);
+  --neu-pressed: inset 0 1px 2px #050a1433;
+  --neu-pressed-sm: inset 0 1px 1px #050a1426;
+  --neu-float: var(--shadow-lg);
   --neu-focus: 0 0 0 3px var(--accent-subtle), 0 0 0 1px var(--accent);
 
   /* ---- Semantic backgrounds ---- */
-  --bg-issue-error: #3d1f1f;
-  --bg-issue-warning: #3d3520;
-  --bg-issue-info: #1a2a3a;
-  --bg-status-2xx: #1a3a2a;
-  --bg-status-3xx: #3d3520;
-  --bg-status-4xx: #3d2a1a;
-  --bg-status-5xx: #3d1f1f;
-  --bg-link-internal: #1a2a3a;
-  --bg-link-external: #2a1a3a;
+  --bg-issue-error: var(--danger-subtle);
+  --bg-issue-warning: var(--warning-subtle);
+  --bg-issue-info: var(--info-subtle);
+  --bg-status-2xx: var(--success-subtle);
+  --bg-status-3xx: var(--info-subtle);
+  --bg-status-4xx: var(--warning-subtle);
+  --bg-status-5xx: var(--danger-subtle);
+  --bg-link-internal: var(--info-subtle);
+  --bg-link-external: var(--purple-subtle);
   --bg-mark: #fef08a;
+  --chart-grid: #40516b;
+  --chart-track: #2b3a51;
 
-  /* Superficies translúcidas (glass): el estilo actual es opaco. */
   --surface-blur: none;
 
   color-scheme: dark;
@@ -81,69 +85,73 @@
 
 /* ---- Light theme ---- */
 [data-theme='light'] {
-  --bg-deep: #f2f4f7;
+  --bg-deep: #f4f7fa;
   --bg-card: #ffffff;
-  --bg-hover: #f1f4f8;
+  --bg-hover: #e5edf5;
   --bg-input: #ffffff;
-  --bg-sidebar: #f7f9fc;
+  --bg-sidebar: #f8fafc;
 
-  --border: #d9dee7;
-  --border-muted: #b6becb;
-  --border-strong: #a9b3c1;
-  --border-focus: #4c6ef5;
+  --border: #627892;
+  --border-muted: #9aaabd;
+  --border-strong: #40526a;
+  --border-focus: #0f766e;
 
-  --text: #1a1d21;
-  --text-secondary: #4b5159;
-  /* AA: 5.16:1 sobre --bg-card y 4.68:1 sobre --bg-deep */
-  --text-muted: #666e79;
+  --text: #142033;
+  --text-secondary: #40526a;
+  --text-muted: #5b6b7f;
   --text-inverse: #ffffff;
 
-  --accent: #3b5bdb;
-  --accent-hover: #2f4bc4;
-  --accent-solid: #4461cf;
-  --accent-solid-hover: #3b5bdb;
-  --accent-subtle: rgba(59, 91, 219, 0.09);
-  --accent-gradient: linear-gradient(135deg, #4c6ef5 0%, #7950f2 100%);
+  --accent: #0f766e;
+  --accent-hover: #115e59;
+  --accent-solid: #0f766e;
+  --accent-solid-hover: #115e59;
+  --accent-subtle: #d9efeb;
+  --accent-gradient: linear-gradient(135deg, #0f766e 0%, #155e75 100%);
 
-  --success: #2f9e44;
-  --success-subtle: rgba(47, 158, 68, 0.08);
-  --warning: #e67700;
-  --warning-subtle: rgba(230, 119, 0, 0.08);
-  --danger: #e03131;
-  --danger-subtle: rgba(224, 49, 49, 0.08);
-  --info: #1971c2;
-  --info-subtle: rgba(25, 113, 194, 0.08);
-  --purple: #7048e8;
-  --purple-subtle: rgba(112, 72, 232, 0.08);
-  --orange: #e8590c;
+  --success: #047857;
+  --success-subtle: #d8f3e8;
+  --warning: #92400e;
+  --warning-subtle: #faedcd;
+  --danger: #be123c;
+  --danger-subtle: #fce4e9;
+  --info: #0369a1;
+  --info-subtle: #dff0fa;
+  --purple: #6d28d9;
+  --purple-subtle: #ede9fe;
+  --orange: #c2410c;
 
-  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.06);
-  --shadow-md: 0 4px 10px rgba(16, 24, 40, 0.08);
-  --shadow-lg: 0 12px 28px rgba(16, 24, 40, 0.1);
+  --shadow-xs: 0 1px 2px #1420330a;
+  --shadow-sm: 0 1px 3px #1420330f;
+  --shadow-md: 0 4px 12px #14203312;
+  --shadow-lg: 0 16px 36px #1420331a;
+  --shadow-sticky: 0 2px 8px #1420330d;
+  --shadow-navigation: 0 -4px 20px #14203312;
+  --shadow-inspector: -16px 0 48px #14203314;
+  --overlay-scrim: #0b1220b3;
 
-  /* Elevation (flat, professional) */
   --neu-hi: #ffffff;
   --neu-lo: #d3d9e2;
-  --neu-raised-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --neu-raised-md: 0 2px 4px rgba(16, 24, 40, 0.05), 0 6px 14px rgba(16, 24, 40, 0.06);
-  --neu-raised-lg: 0 4px 8px rgba(16, 24, 40, 0.05), 0 12px 28px rgba(16, 24, 40, 0.08);
-  --neu-pressed: inset 0 1px 2px rgba(16, 24, 40, 0.06);
-  --neu-pressed-sm: inset 0 1px 2px rgba(16, 24, 40, 0.04);
-  --neu-float: 0 8px 20px rgba(16, 24, 40, 0.1), 0 16px 48px rgba(16, 24, 40, 0.12);
+  --neu-raised-sm: var(--shadow-xs);
+  --neu-raised-md: var(--shadow-sm);
+  --neu-raised-lg: var(--shadow-md);
+  --neu-pressed: inset 0 1px 2px #1420330a;
+  --neu-pressed-sm: inset 0 1px 1px #14203308;
+  --neu-float: var(--shadow-lg);
   --neu-focus: 0 0 0 3px var(--accent-subtle), 0 0 0 1px var(--accent);
 
   /* ---- Semantic backgrounds ---- */
-  --bg-issue-error: #ffe3e3;
-  --bg-issue-warning: #fff3bf;
-  --bg-issue-info: #d0ebff;
-  --bg-status-2xx: #d3f9d8;
-  --bg-status-3xx: #fff3bf;
-  --bg-status-4xx: #ffe3e3;
-  --bg-status-5xx: #ffc9c9;
-  --bg-link-internal: #d0ebff;
-  --bg-link-external: #e5dbff;
+  --bg-issue-error: var(--danger-subtle);
+  --bg-issue-warning: var(--warning-subtle);
+  --bg-issue-info: var(--info-subtle);
+  --bg-status-2xx: var(--success-subtle);
+  --bg-status-3xx: var(--info-subtle);
+  --bg-status-4xx: var(--warning-subtle);
+  --bg-status-5xx: var(--danger-subtle);
+  --bg-link-internal: var(--info-subtle);
+  --bg-link-external: var(--purple-subtle);
   --bg-mark: #ffe066;
+  --chart-grid: #9aaabd;
+  --chart-track: #dbe4ed;
 
   --surface-blur: none;
 
@@ -248,7 +256,7 @@
 
 /* ---- shadcn semantic tokens (mapped to the brand palette) ----
    Resolved against the active theme vars above. Do NOT clobber the
-   brand tokens (--accent is the brand indigo; shadcn's accent is a
+   brand tokens (--accent is the brand teal; shadcn's accent is a
    neutral hover tint exposed as a separate mapping). */
 :root {
   --background: var(--bg-deep);

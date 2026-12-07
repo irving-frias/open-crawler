@@ -814,7 +814,7 @@
   }
 
   .tree-row:hover {
-    background: var(--bg-hover, rgba(128, 128, 128, 0.08));
+    background: var(--bg-hover);
   }
 
   .tree-row-clickable {
@@ -888,7 +888,7 @@
     height: 8px;
     border-radius: 50%;
     flex-shrink: 0;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 0 0 1px var(--border);
   }
 
   .tree-title {

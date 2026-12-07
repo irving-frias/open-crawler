@@ -72,7 +72,7 @@
   }
 
   .seo-score-ring-track {
-    stroke: var(--muted, rgba(128, 128, 128, 0.25));
+    stroke: var(--chart-track);
   }
 
   .seo-score-ring-value {

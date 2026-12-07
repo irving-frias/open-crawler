@@ -68,7 +68,7 @@
     padding: 4px max(8px, var(--safe-right)) var(--safe-bottom) max(8px, var(--safe-left));
     border-top: 1px solid var(--border);
     background: var(--bg-sidebar);
-    box-shadow: 0 -4px 20px rgb(0 0 0 / 12%);
+    box-shadow: var(--shadow-navigation);
   }
 
   button {

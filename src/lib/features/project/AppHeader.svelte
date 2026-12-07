@@ -247,11 +247,11 @@
     align-items: center;
     gap: 8px;
     scroll-snap-align: start;
-    border: 1px solid transparent;
+    border: 1px solid var(--border);
     border-radius: var(--radius-xl);
     background: var(--bg-card);
     padding: 8px 14px;
-    box-shadow: var(--neu-raised-sm);
+    box-shadow: var(--shadow-xs);
     color: var(--text);
     font-size: 0.85rem;
     transition:
@@ -261,9 +261,9 @@
   }
 
   .project-chip.selected {
-    border-left-color: var(--accent);
+    border-color: var(--accent);
     background: var(--accent-subtle);
-    box-shadow: var(--neu-pressed-sm);
+    box-shadow: var(--shadow-xs);
   }
 
   .project-chip:focus-visible,
@@ -288,8 +288,8 @@
     align-items: center;
     justify-content: center;
     border-radius: 8px;
-    background: var(--accent-gradient);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--accent-foreground);
     font-size: 0.72rem;
     font-weight: 700;
     text-transform: uppercase;
@@ -303,11 +303,10 @@
 
   .logo {
     margin: 0;
-    background: var(--accent-gradient);
-    background-clip: text;
-    -webkit-background-clip: text;
-    color: transparent;
+    color: var(--accent);
     font-size: 1.1rem;
+    font-weight: 750;
+    letter-spacing: -0.025em;
     white-space: nowrap;
   }
 

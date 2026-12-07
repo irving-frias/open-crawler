@@ -1,4 +1,5 @@
 import { m } from '#lib/paraglide/messages.js';
+import { colorToRgba, cssVar } from '#lib/theme.js';
 
 export type StatusClass = '2xx' | '3xx' | '4xx' | '5xx' | 'blocked' | 'unknown';
 
@@ -37,30 +38,6 @@ export function statusVariant(code: number | null): StatusVariant {
   return 'default';
 }
 
-export function cssVar(name: string, fallback: string): string {
-  try {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-export function hexToRgba(hex: string): [number, number, number, number] {
-  let h = hex.replace('#', '');
-  if (h.length === 3)
-    h = h
-      .split('')
-      .map((c) => c + c)
-      .join('');
-  if (h.length < 6) return [255, 255, 255, 255];
-  return [
-    parseInt(h.slice(0, 2), 16),
-    parseInt(h.slice(2, 4), 16),
-    parseInt(h.slice(4, 6), 16),
-    h.length >= 8 ? parseInt(h.slice(6, 8), 16) : 255,
-  ];
-}
-
 // The sphere shader shades with ambient+diffuse light (~65% of the base color),
 // so the raw palette is brightened to render vivid on screen.
 export function brightenRgb(r: number, g: number, b: number, f: number): [number, number, number] {
@@ -77,32 +54,29 @@ export function shortLabel(text: string, max = 24): string {
   return trimmed.slice(0, max - 1) + '…';
 }
 
-export const nodeFill: Record<StatusClass, string> = {
-  '2xx': cssVar('--success', '#51cf66'),
-  '3xx': cssVar('--warning', '#ffd43b'),
-  '4xx': cssVar('--danger', '#ff6b6b'),
-  '5xx': cssVar('--danger', '#ff6b6b'),
-  blocked: cssVar('--info', '#74c0fc'),
-  unknown: cssVar('--text-muted', '#6b7079'),
+export const STATUS_COLOR_TOKENS: Record<StatusClass, string> = {
+  '2xx': '--success',
+  '3xx': '--info',
+  '4xx': '--warning',
+  '5xx': '--danger',
+  blocked: '--purple',
+  unknown: '--text-muted',
 };
 
-export const followEdgeRgba = hexToRgba(cssVar('--border-muted', '#3d4450'));
-export const nofollowEdgeRgba = hexToRgba(cssVar('--text-muted', '#6b7079'));
+export function nodeFill(sc: StatusClass): string {
+  return cssVar(STATUS_COLOR_TOKENS[sc]);
+}
+
+export function followEdgeRgba(): [number, number, number, number] {
+  return colorToRgba(cssVar('--border-muted'));
+}
+
+export function nofollowEdgeRgba(): [number, number, number, number] {
+  return colorToRgba(cssVar('--text-muted'));
+}
 
 export function legendColor(sc: StatusClass): string {
-  switch (sc) {
-    case '2xx':
-      return cssVar('--success', '#51cf66');
-    case '3xx':
-      return cssVar('--warning', '#ffd43b');
-    case '4xx':
-    case '5xx':
-      return cssVar('--danger', '#ff6b6b');
-    case 'blocked':
-      return cssVar('--info', '#74c0fc');
-    case 'unknown':
-      return cssVar('--text-muted', '#6b7079');
-  }
+  return nodeFill(sc);
 }
 
 export function formatBytes(bytes: number | null): string {

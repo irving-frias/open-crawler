@@ -336,9 +336,9 @@
     overflow: auto;
     max-height: min(600px, 60vh);
     border-radius: var(--radius-lg);
-    border: none;
+    border: 1px solid var(--border);
     background: var(--bg-card);
-    box-shadow: var(--neu-pressed-sm);
+    box-shadow: var(--shadow-sm);
     scrollbar-width: thin;
     scrollbar-color: var(--border-muted) transparent;
   }
@@ -361,9 +361,9 @@
   .result-count {
     flex-shrink: 0;
     border-radius: var(--radius-md);
-    border: none;
+    border: 1px solid var(--border);
     background: var(--bg-card);
-    box-shadow: var(--neu-raised-sm);
+    box-shadow: var(--shadow-xs);
     padding: 2px 10px;
     font-size: 0.78rem;
     color: var(--text-secondary);
@@ -381,7 +381,7 @@
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--shadow-sticky);
   }
 
   .header-row > div {

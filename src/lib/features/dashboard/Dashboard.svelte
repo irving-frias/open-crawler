@@ -22,7 +22,7 @@
 
   const STATUS_COLORS: Record<string, string> = {
     '2xx': 'var(--success)',
-    '3xx': 'var(--info, #3b82f6)',
+    '3xx': 'var(--info)',
     '4xx': 'var(--warning)',
     '5xx': 'var(--danger)',
   };

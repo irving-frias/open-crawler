@@ -7,13 +7,13 @@
 			variant: {
 				default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80 neu-raised-sm",
 				secondary: "bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80 neu-raised-sm",
-				destructive: "bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20 neu-raised-sm",
-				warning: "bg-yellow-500/10 text-yellow-600 focus-visible:ring-yellow-500/20 dark:bg-yellow-500/20 dark:focus-visible:ring-yellow-500/40 [a]:hover:bg-yellow-500/20 neu-raised-sm",
-				info: "bg-blue-500/10 text-blue-600 focus-visible:ring-blue-500/20 dark:bg-blue-500/20 dark:focus-visible:ring-blue-500/40 [a]:hover:bg-blue-500/20 neu-raised-sm",
-				success: "bg-green-500/10 text-green-600 focus-visible:ring-green-500/20 dark:bg-green-500/20 dark:focus-visible:ring-green-500/40 [a]:hover:bg-green-500/20 neu-raised-sm",
+				destructive: "bg-(--danger-subtle) text-(--danger) border-transparent focus-visible:ring-(--danger) [a]:hover:bg-(--danger-subtle)",
+				warning: "bg-(--warning-subtle) text-(--warning) border-transparent focus-visible:ring-(--warning) [a]:hover:bg-(--warning-subtle)",
+				info: "bg-(--info-subtle) text-(--info) border-transparent focus-visible:ring-(--info) [a]:hover:bg-(--info-subtle)",
+				success: "bg-(--success-subtle) text-(--success) border-transparent focus-visible:ring-(--success) [a]:hover:bg-(--success-subtle)",
 				outline: "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground neu-raised-sm",
 				ghost: "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
-				link: "text-primary underline-offset-4 hover:underline",
+				link: "text-(--accent) underline-offset-4 hover:underline",
 			},
 		},
 		defaultVariants: {

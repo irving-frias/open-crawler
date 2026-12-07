@@ -193,7 +193,9 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+    padding: calc(10px + var(--safe-top)) max(16px, var(--safe-right)) 10px
+      max(16px, var(--safe-left));
+    border-bottom: 1px solid var(--border);
     background: var(--bg-sidebar);
     z-index: 20;
   }
@@ -206,11 +208,9 @@
 
   .logo {
     font-size: 1.1rem;
-    font-weight: 700;
-    background: var(--accent-gradient);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
+    font-weight: 750;
+    color: var(--accent);
+    letter-spacing: -0.025em;
     margin: 0;
     white-space: nowrap;
   }
@@ -274,14 +274,14 @@
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--neu-raised-sm);
+    box-shadow: var(--shadow-xs);
     transition:
       box-shadow var(--transition-base),
       transform var(--transition-fast);
   }
 
   .launcher-card:hover {
-    box-shadow: var(--neu-raised-md);
+    box-shadow: var(--shadow-sm);
     transform: translateY(-1px);
   }
 
@@ -299,8 +299,8 @@
     width: 32px;
     height: 32px;
     border-radius: 9px;
-    background: var(--accent-gradient);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--accent-foreground);
     font-size: 0.8rem;
     font-weight: 700;
     text-transform: uppercase;

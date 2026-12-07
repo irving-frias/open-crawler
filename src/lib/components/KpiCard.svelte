@@ -44,15 +44,16 @@
     gap: 4px;
     padding: var(--space-md);
     background: var(--bg-card);
-    border: none;
+    border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--neu-raised-md);
+    box-shadow: var(--shadow-sm);
     color: inherit;
     text-decoration: none;
   }
 
   a.kpi-card:hover {
-    box-shadow: var(--neu-raised-lg);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-md);
   }
 
   a.kpi-card:focus-visible {

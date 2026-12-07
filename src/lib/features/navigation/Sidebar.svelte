@@ -223,7 +223,7 @@
     gap: 10px;
     width: 100%;
     padding: 7px var(--space-sm);
-    border: none;
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-secondary);
@@ -248,6 +248,7 @@
   }
 
   .nav-item.active {
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
     background: var(--accent-subtle);
     color: var(--accent);
     font-weight: 600;
