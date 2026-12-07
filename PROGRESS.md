@@ -253,7 +253,7 @@ SEO audit tool similar to Screaming Frog, built with **Rust + Tauri v2 + Svelte 
 
 | #    | Task                                                                                    | Status |
 | ---- | --------------------------------------------------------------------------------------- | ------ |
-| CI.1 | GitHub Actions `android.yml` — Android APK/AAB build (`tauri android build -t aarch64`) | ✅     |
+| CI.1 | GitHub Actions — Android APK/AAB build en `ci.yml` (`tauri android build -t aarch64`) | ✅     |
 | CI.2 | NDK r28 toolchain + `aarch64-linux-android24-clang` for CC/CXX/linker (ring/rusqlite)   | ✅     |
 | CI.3 | reqwest → rustls (no OpenSSL on Android)                                                | ✅     |
 | CI.4 | `src-tauri/gen/android` project committed (`tauri android init`)                        | ✅     |
@@ -563,7 +563,7 @@ src/
 
 ```
 tools/generate_nesting_table.js   # Regenerates nesting_table.rs from src-tauri/data/ JSONs (node tools/generate_nesting_table.js)
-.github/workflows/android.yml     # Android APK build + NDK toolchain
+.github/workflows/ci.yml          # CI: Rust/frontend checks + desktop builds + Android APK/AAB (NDK)
 ```
 
 ---
