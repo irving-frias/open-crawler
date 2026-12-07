@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
@@ -545,6 +545,7 @@ fn copy_projects(
     }
 
     let config_map = copy_configs(src, &tx, &project_map, &imported)?;
+    copy_custom_extractions(src, &tx, &project_map, &imported)?;
     let session_map = copy_sessions(src, &tx, &project_map, &imported)?;
     let page_map = copy_pages(src, &tx, &project_map, &imported, &config_map)?;
     copy_page_links(src, &tx, &project_map, &imported, &config_map)?;
@@ -594,6 +595,59 @@ fn find_project_id_by_name(conn: &Connection, name: &str) -> Result<Option<Strin
 /// Builds an `IN (?, ?, ...)` placeholder list of the given length.
 fn in_placeholders(count: usize) -> String {
     vec!["?"; count].join(",")
+}
+
+fn source_has_column(src: &Connection, table: &str, column: &str) -> Result<bool, AppError> {
+    let mut stmt = src.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(names.iter().any(|name| name == column))
+}
+
+fn copy_custom_extractions(
+    src: &Connection,
+    tx: &rusqlite::Transaction<'_>,
+    project_map: &HashMap<String, String>,
+    imported: &HashSet<String>,
+) -> Result<(), AppError> {
+    // Packages predate extraction rules; absence simply means no rules.
+    let table: Option<String> = src
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'custom_extractions'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if table.is_none() {
+        return Ok(());
+    }
+    let mut stmt = src.prepare(&format!(
+        "SELECT id, project_id, name, selector_type, selector, mode, attribute, position
+         FROM custom_extractions WHERE project_id IN ({})",
+        in_placeholders(imported.len())
+    ))?;
+    let ids: Vec<&String> = imported.iter().collect();
+    let mut rows = stmt.query(rusqlite::params_from_iter(ids))?;
+    let mut insert = tx.prepare(
+        "INSERT INTO custom_extractions
+         (id, project_id, name, selector_type, selector, mode, attribute, position)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    while let Some(row) = rows.next()? {
+        let old_project: String = row.get(1)?;
+        insert.execute(params![
+            Uuid::new_v4().to_string(),
+            project_map.get(&old_project).cloned().unwrap_or_default(),
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, i64>(7)?,
+        ])?;
+    }
+    Ok(())
 }
 
 /// Re-keys every `crawl_config` row globally. A config whose owning project is
@@ -735,6 +789,16 @@ fn copy_pages(
     imported: &HashSet<String>,
     config_map: &HashMap<String, String>,
 ) -> Result<HashMap<String, String>, AppError> {
+    let custom_values = if source_has_column(src, "crawled_pages", "custom_extractions_json")? {
+        "custom_extractions_json"
+    } else {
+        "NULL"
+    };
+    let html_truncated = if source_has_column(src, "crawled_pages", "extraction_html_truncated")? {
+        "extraction_html_truncated"
+    } else {
+        "0"
+    };
     let mut stmt = src.prepare(&format!(
         "SELECT id, config_id, project_id, url, status_code, title,
                 meta_description, h1, canonical, size_bytes, load_time_ms,
@@ -742,7 +806,8 @@ fn copy_pages(
                 hreflang_json, semantic_issues_json, html_body, screenshot_png,
                 readability_score, content_hash, duplicate_group_id,
                 keywords_json, og_json, pagespeed_score, pagespeed_json,
-                seo_score, seo_audit_json, blocked, seo_audit_skeletons
+                seo_score, seo_audit_json, blocked, seo_audit_skeletons,
+                {custom_values}, {html_truncated}
          FROM crawled_pages WHERE project_id IN ({})",
         in_placeholders(imported.len())
     ))?;
@@ -756,9 +821,9 @@ fn copy_pages(
              semantic_issues_json, html_body, screenshot_png, readability_score,
              content_hash, duplicate_group_id, keywords_json, og_json,
              pagespeed_score, pagespeed_json, seo_score, seo_audit_json, blocked,
-             seo_audit_skeletons)
+             seo_audit_skeletons, custom_extractions_json, extraction_html_truncated)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                 ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
     )?;
     let mut page_map: HashMap<String, String> = HashMap::new();
 
@@ -801,6 +866,8 @@ fn copy_pages(
             row.get::<_, Option<String>>(28)?,
             row.get::<_, i64>(29)?,
             row.get::<_, Option<String>>(30)?,
+            row.get::<_, Option<String>>(31)?,
+            row.get::<_, i64>(32)?,
         ])?;
         page_map.insert(old_page_id, new_page_id);
     }
@@ -1254,12 +1321,15 @@ mod tests {
                   elapsed_secs, seed_urls, created_at, updated_at)
                  VALUES ('sess-{pid}', '{pid}', '{{\"id\":\"cfg-{pid}\",\"project_id\":\"{pid}\",\"seed_urls\":[\"https://x.com\"],\"cookies\":[\"session=abc\"],\"custom_headers\":[[\"X-A\",\"1\"]]}}',
                          'completed', 2, 0, 5, '[\"https://x.com\"]', datetime('now'), datetime('now'));
+             INSERT INTO custom_extractions
+                 (id, project_id, name, selector_type, selector, mode, attribute, position)
+                 VALUES ('rule-{pid}', '{pid}', 'price', 'css', '.price', 'text', NULL, 0);
              INSERT INTO crawled_pages
-                 (id, config_id, project_id, url, status_code, title, is_indexable, depth, crawl_timestamp, html_body)
+                 (id, config_id, project_id, url, status_code, title, is_indexable, depth, crawl_timestamp, html_body, custom_extractions_json, extraction_html_truncated)
                  VALUES ('page-{pid}-1', 'cfg-{pid}', '{pid}', 'https://x.com/a', 200, 'A', 1, 0,
-                         datetime('now'), '<html><title>A</title></html>'),
+                         datetime('now'), '<html><title>A</title></html>', '{{\"price\":[\"19.99\",\"9.99\"]}}', 1),
                         ('page-{pid}-2', 'cfg-{pid}', '{pid}', 'https://x.com/b', 404, 'B', 1, 1,
-                         datetime('now'), '<html><title>B</title></html>');
+                         datetime('now'), '<html><title>B</title></html>', NULL, 0);
              INSERT INTO page_links (from_url, to_url, config_id, link_type)
                  VALUES ('https://x.com/a', 'https://x.com/b', 'cfg-{pid}', 'href');
              INSERT INTO crawl_errors (url, config_id, error_type, error_message, timestamp)
@@ -1514,6 +1584,27 @@ mod tests {
         assert_eq!(url, "https://x.com/a");
         assert_eq!(project_id, *new_pid);
         assert_ne!(cfg_id, "cfg-proj-Site A");
+
+        let (rule_id, rule_project, values, truncated): (String, String, String, i64) = dest_conn
+            .query_row(
+                "SELECT r.id, r.project_id, p.custom_extractions_json, p.extraction_html_truncated
+                 FROM custom_extractions r JOIN crawled_pages p ON p.project_id = r.project_id
+                 WHERE p.url = 'https://x.com/a'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_ne!(rule_id, "rule-proj-Site A");
+        assert_eq!(rule_project, *new_pid);
+        assert_eq!(truncated, 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&values).unwrap(),
+            serde_json::json!({"price": ["19.99", "9.99"]})
+        );
+        let stored_rule = dest_repo.get_custom_extractions(new_pid).unwrap();
+        assert_eq!(stored_rule.len(), 1);
+        assert_eq!(stored_rule[0].name, "price");
+        assert_eq!(stored_rule[0].selector, ".price");
     }
 
     #[test]

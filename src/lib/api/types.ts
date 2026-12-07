@@ -60,8 +60,9 @@ export interface CrawlResult {
   pagespeed_json?: string | null;
   seo_score?: number | null;
   seo_audit_json?: string | null;
-  /** Custom extraction values: `{rule name: string|number|null}`. */
+  /** Grouped values: `{rule name: string[]|number}`; readers accept legacy scalars. */
   custom_extractions_json?: string | null;
+  extraction_html_truncated?: boolean;
 }
 
 export type SelectorType = 'css' | 'xpath' | 'regex';
@@ -76,6 +77,54 @@ export interface CustomExtraction {
   mode: ExtractionMode;
   attribute?: string | null;
   position: number;
+}
+
+export type ExtractionValue = string[] | number | string | null;
+
+export interface ExtractionRunResult {
+  rule_name: string;
+  value: ExtractionValue;
+  total: number;
+  source: 'stored_html' | 'network';
+  html_truncated: boolean;
+  applied: boolean;
+}
+
+export interface PageExtractionRun {
+  page_id: string;
+  url: string;
+  results: ExtractionRunResult[];
+}
+
+export interface ExtractionPageResult {
+  page_id: string;
+  url: string;
+  title?: string | null;
+  status_code?: number | null;
+  value: ExtractionValue;
+  total: number;
+  values_truncated: boolean;
+  html_truncated: boolean;
+}
+
+export interface ExtractionResultsPage {
+  rule: CustomExtraction | null;
+  items: ExtractionPageResult[];
+  total: number;
+  total_matches: number;
+  page: number;
+  page_size: number;
+}
+
+export interface ExtractionProgress {
+  project_id: string;
+  running: boolean;
+  processed: number;
+  total: number;
+  updated: number;
+  skipped: number;
+  errors: number;
+  cancelled: boolean;
 }
 
 export interface CrawlProgress {

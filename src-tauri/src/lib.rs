@@ -49,6 +49,11 @@ pub struct SeoAuditState {
     pub progress: crate::features::seo::commands::SeoAuditProgress,
 }
 
+pub struct ExtractionState {
+    pub cancellation: tokio_util::sync::CancellationToken,
+    pub progress: crate::features::extraction::commands::ExtractionProgress,
+}
+
 type ResultsCacheArc = std::sync::Arc<
     std::sync::Mutex<lru::LruCache<ResultsCacheKey, (Vec<crate::models::CrawlResult>, u32)>>,
 >;
@@ -57,6 +62,7 @@ pub struct AppState {
     pub db: Mutex<rusqlite::Connection>,
     pub crawls: Arc<RwLock<HashMap<String, CrawlState>>>,
     pub seo_audits: Arc<RwLock<HashMap<String, SeoAuditState>>>,
+    pub extractions: Arc<RwLock<HashMap<String, ExtractionState>>>,
     pub results_cache: ResultsCacheArc,
     pub transfer_server: std::sync::Mutex<Option<crate::transfer::server::TransferServerState>>,
 }
@@ -99,6 +105,7 @@ pub fn open_app_state(db_path: &std::path::Path) -> Result<AppState, crate::erro
         db: Mutex::new(conn),
         crawls: Arc::new(RwLock::new(HashMap::new())),
         seo_audits: Arc::new(RwLock::new(HashMap::new())),
+        extractions: Arc::new(RwLock::new(HashMap::new())),
         results_cache: Arc::new(Mutex::new(lru::LruCache::new(
             NonZeroUsize::new(512).unwrap(),
         ))),
@@ -288,6 +295,10 @@ pub fn run() {
             crate::commands::save_custom_extractions,
             crate::commands::test_custom_extraction,
             crate::commands::recompute_custom_extractions,
+            crate::commands::run_page_custom_extraction,
+            crate::commands::get_custom_extraction_results,
+            crate::commands::get_custom_extraction_status,
+            crate::commands::stop_custom_extraction_recompute,
             // export
             crate::commands::export_full,
             crate::commands::export_sitemap,

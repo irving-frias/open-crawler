@@ -51,6 +51,7 @@
     ChevronDown,
     ScanSearch,
     Sparkles,
+    FlaskConical,
   } from '@lucide/svelte';
   import * as Tabs from '#lib/components/ui/tabs/index.js';
   import { Card, CardContent, CardHeader } from '#lib/components/ui/card/index.js';
@@ -78,6 +79,22 @@
   import ElementReferencePanel from './ElementReferencePanel.svelte';
   import { getElementReference } from '#lib/data/html-elements.ts';
   import type { ElementReference } from '#lib/data/html-elements.ts';
+  import {
+    extractionValues,
+    parseExtractionGroups,
+    runPageCustomExtraction,
+    getCustomExtractions,
+    saveCustomExtractions,
+  } from '#lib/api/extraction.ts';
+  import type {
+    CustomExtraction,
+    ExtractionRunResult,
+    SelectorType,
+    ExtractionMode,
+  } from '#lib/api/types.ts';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { Label } from '#lib/components/ui/label/index.js';
+  import * as Select from '#lib/components/ui/select/index.js';
 
   let {
     pageId = $bindable(''),
@@ -101,6 +118,17 @@
   let seoAudit = $state<SeoAuditResult | null>(null);
   let seoLoading = $state(false);
   let seoError = $state('');
+  let extractionRules = $state<CustomExtraction[]>([]);
+  let selectedExtractionRule = $state('');
+  let extractionRunning = $state(false);
+  let extractionError = $state('');
+  let extractionPreview = $state<ExtractionRunResult[]>([]);
+  let draftExtraction = $state(false);
+  let draftName = $state('');
+  let draftType = $state<SelectorType>('css');
+  let draftMode = $state<ExtractionMode>('text');
+  let draftSelector = $state('');
+  let draftAttribute = $state('');
   let detailSeq = 0;
   let panel = $state<HTMLDivElement | null>(null);
   let returnFocus: HTMLElement | null = null;
@@ -189,6 +217,11 @@
       if (seq !== detailSeq) return;
       detail = result.page;
       links = dedupeLinks(result.links);
+      extractionRules = await getCustomExtractions(detail.project_id);
+      selectedExtractionRule = extractionRules[0]?.id ?? '';
+      extractionPreview = [];
+      extractionError = '';
+      draftExtraction = extractionRules.length === 0;
       pagespeed = parsePagespeed(detail?.pagespeed_json);
       if (detail?.seo_audit_json) seoAudit = parseSeoAudit(detail.seo_audit_json);
     } catch (e) {
@@ -416,19 +449,50 @@
     }
   }
 
-  function parseExtractions(
-    json: string | null | undefined
-  ): { name: string; value: string | number | null }[] {
-    if (!json) return [];
+  function extractionDraft(): CustomExtraction {
+    return {
+      id: crypto.randomUUID(),
+      name: draftName.trim() || 'draft',
+      selector_type: draftType,
+      selector: draftSelector.trim(),
+      mode: draftMode,
+      attribute: draftMode === 'attribute' ? draftAttribute.trim() || null : null,
+      position: extractionRules.length,
+    };
+  }
+
+  async function runExtraction(apply: boolean, refresh = false) {
+    if (!detail || extractionRunning) return;
+    extractionRunning = true;
+    extractionError = '';
     try {
-      const parsed = JSON.parse(json);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
-      return Object.entries(parsed).map(([name, value]) => ({
-        name,
-        value: typeof value === 'string' || typeof value === 'number' ? value : null,
-      }));
-    } catch {
-      return [];
+      let rules: CustomExtraction[] | undefined;
+      if (draftExtraction) {
+        if (!draftName.trim() || !draftSelector.trim()) {
+          extractionError = m['extraction.draft_required']();
+          return;
+        }
+        if (apply) {
+          extractionRules = await saveCustomExtractions(detail.project_id, [
+            ...extractionRules,
+            extractionDraft(),
+          ]);
+          selectedExtractionRule = extractionRules.at(-1)?.id ?? '';
+          draftExtraction = false;
+          rules = undefined;
+        } else {
+          rules = [extractionDraft()];
+        }
+      } else if (selectedExtractionRule) {
+        rules = extractionRules.filter((rule) => rule.id === selectedExtractionRule);
+      }
+      const run = await runPageCustomExtraction(pageId, rules, refresh, apply);
+      extractionPreview = run.results;
+      if (apply) await loadDetail();
+    } catch (e) {
+      extractionError = String(e);
+    } finally {
+      extractionRunning = false;
     }
   }
 
@@ -744,16 +808,14 @@
                   </AccordionItem>
                 {/if}
 
-                {#if parseExtractions(detail.custom_extractions_json).length > 0}
-                  <AccordionItem value="extractions">
-                    <AccordionHeader>
-                      <AccordionTrigger>{m['detail.custom_extractions']()}</AccordionTrigger>
-                    </AccordionHeader>
-                    <AccordionContent>
-                      {@render extractionsContent()}
-                    </AccordionContent>
-                  </AccordionItem>
-                {/if}
+                <AccordionItem value="extractions">
+                  <AccordionHeader>
+                    <AccordionTrigger>{m['detail.custom_extractions']()}</AccordionTrigger>
+                  </AccordionHeader>
+                  <AccordionContent>
+                    {@render extractionsContent()}
+                  </AccordionContent>
+                </AccordionItem>
 
                 {#if allIssues.length > 0}
                   <AccordionItem value="semantic-issues" class="overview-full">
@@ -1156,13 +1218,146 @@
 
 {#snippet extractionsContent()}
   <Card size="sm">
-    <CardContent class="flex flex-col gap-2 pt-4">
-      {#each parseExtractions(detail.custom_extractions_json) as entry (entry.name)}
+    <CardContent class="flex flex-col gap-3 pt-4">
+      {#each parseExtractionGroups(detail.custom_extractions_json) as entry (entry.name)}
         <div class="extraction-row">
           <span class="extraction-name">{entry.name}</span>
-          <span class="extraction-value">{entry.value ?? m['detail.no_value']()}</span>
+          <div class="extraction-value">
+            {#if entry.values.length === 0}
+              {m['detail.no_value']()}
+            {:else}
+              <ol class="extraction-values">
+                {#each entry.values as value, index (`${index}-${value}`)}
+                  <li>{value}</li>
+                {/each}
+              </ol>
+            {/if}
+          </div>
         </div>
       {/each}
+      {#if detail.extraction_html_truncated}
+        <p class="test-error">{m['extraction.truncated_warning']()}</p>
+      {/if}
+      <div class="page-extraction-form">
+        <div class="grid gap-1.5">
+          <Label for="page-extraction-rule">{m['extraction.rule']()}</Label>
+          <Select.Root
+            type="single"
+            value={draftExtraction ? '__new__' : selectedExtractionRule}
+            onValueChange={(value) => {
+              draftExtraction = value === '__new__';
+              if (!draftExtraction) selectedExtractionRule = value;
+              extractionPreview = [];
+            }}
+          >
+            <Select.Trigger id="page-extraction-rule" class="w-full">
+              <span data-slot="select-value">
+                {draftExtraction
+                  ? m['extraction.new_rule']()
+                  : (extractionRules.find((rule) => rule.id === selectedExtractionRule)?.name ??
+                    m['extraction.select_rule']())}
+              </span>
+            </Select.Trigger>
+            <Select.Content>
+              {#each extractionRules as rule (rule.id)}
+                <Select.Item value={rule.id} label={rule.name} />
+              {/each}
+              <Select.Item value="__new__" label={m['extraction.new_rule']()} />
+            </Select.Content>
+          </Select.Root>
+        </div>
+        {#if draftExtraction}
+          <div class="grid gap-1.5">
+            <Label for="page-ext-name">{m['extraction.name']()}</Label>
+            <Input id="page-ext-name" bind:value={draftName} />
+          </div>
+          <div class="extraction-draft-grid">
+            <Select.Root type="single" bind:value={draftType}>
+              <Select.Trigger aria-label={m['extraction.type']()} class="w-full">
+                <span data-slot="select-value">{draftType.toUpperCase()}</span>
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Item value="css" label="CSS" />
+                <Select.Item value="xpath" label="XPath" />
+                <Select.Item value="regex" label="Regex" />
+              </Select.Content>
+            </Select.Root>
+            <Select.Root type="single" bind:value={draftMode}>
+              <Select.Trigger aria-label={m['extraction.mode']()} class="w-full">
+                <span data-slot="select-value">{draftMode}</span>
+              </Select.Trigger>
+              <Select.Content>
+                <Select.Item value="text" label={m['extraction.mode_text']()} />
+                <Select.Item value="attribute" label={m['extraction.mode_attribute']()} />
+                <Select.Item value="count" label={m['extraction.mode_count']()} />
+              </Select.Content>
+            </Select.Root>
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="page-ext-selector">{m['extraction.selector']()}</Label>
+            <Input id="page-ext-selector" class="font-mono" bind:value={draftSelector} />
+          </div>
+          {#if draftMode === 'attribute'}
+            <div class="grid gap-1.5">
+              <Label for="page-ext-attribute">{m['extraction.attribute']()}</Label>
+              <Input id="page-ext-attribute" bind:value={draftAttribute} />
+            </div>
+          {/if}
+        {/if}
+        <div class="page-extraction-actions">
+          <Button
+            variant="outline"
+            onclick={() => runExtraction(false)}
+            disabled={extractionRunning || (!draftExtraction && !selectedExtractionRule)}
+          >
+            <FlaskConical class="size-4" />
+            {extractionRunning ? m['extraction.testing']() : m['extraction.test']()}
+          </Button>
+          <Button
+            variant="outline"
+            onclick={() => runExtraction(false, true)}
+            disabled={extractionRunning}
+          >
+            {m['extraction.refresh_test']()}
+          </Button>
+          <Button
+            onclick={() => runExtraction(true)}
+            disabled={extractionRunning || (!draftExtraction && !selectedExtractionRule)}
+          >
+            {m['extraction.apply_page']()}
+          </Button>
+          <Button
+            variant="outline"
+            onclick={() => runExtraction(true, true)}
+            disabled={extractionRunning || (!draftExtraction && !selectedExtractionRule)}
+          >
+            {m['extraction.refresh_apply']()}
+          </Button>
+        </div>
+        {#if extractionError}
+          <p class="test-error">{extractionError}</p>
+        {/if}
+        {#each extractionPreview as result (result.rule_name)}
+          <div class="extraction-preview">
+            <strong>{result.rule_name}: {result.total}</strong>
+            <span class="muted">
+              {result.source === 'network'
+                ? m['extraction.source_network']()
+                : m['extraction.source_stored']()}
+            </span>
+            {#if result.html_truncated}
+              <p class="test-error">{m['extraction.truncated_warning']()}</p>
+            {/if}
+            <ol class="extraction-values">
+              {#each extractionValues(result.value) as value, index (`${index}-${value}`)}
+                <li>{value}</li>
+              {:else}
+                <li>{m['extraction.test_no_match']()}</li>
+              {/each}
+            </ol>
+          </div>
+        {/each}
+      </div>
     </CardContent>
   </Card>
 {/snippet}
@@ -1516,7 +1711,7 @@
     position: absolute;
     inset: 0;
     border: 0;
-    background: rgb(0 0 0 / 45%);
+    background: var(--overlay-scrim);
     cursor: default;
   }
 
@@ -1530,7 +1725,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    box-shadow: -16px 0 48px rgb(0 0 0 / 20%);
+    box-shadow: var(--shadow-inspector);
     will-change: transform, opacity;
   }
 
@@ -1682,6 +1877,39 @@
     justify-content: space-between;
     gap: 1rem;
     font-size: 0.875rem;
+  }
+  .extraction-values {
+    margin: 0;
+    padding-left: 1.25rem;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .page-extraction-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+  }
+  .page-extraction-actions,
+  .extraction-draft-grid {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .extraction-draft-grid > :global(*) {
+    flex: 1 1 8rem;
+  }
+  .extraction-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.875rem;
+  }
+  .test-error {
+    color: var(--destructive);
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
   }
   .extraction-name {
     font-weight: 600;
@@ -2148,7 +2376,7 @@
   .issue-filter-btn.active {
     background: var(--accent-solid);
     border-color: var(--accent-solid);
-    color: var(--accent-foreground, #fff);
+    color: var(--accent-foreground);
   }
 
   .issue-card {

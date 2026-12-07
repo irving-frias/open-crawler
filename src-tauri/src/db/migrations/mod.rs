@@ -67,6 +67,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "024_seo_audit_skeletons",
         include_str!("024_seo_audit_skeletons.sql"),
     ),
+    (
+        "025_grouped_extractions",
+        include_str!("025_grouped_extractions.sql"),
+    ),
 ];
 
 pub fn run(conn: &Connection) -> Result<(), AppError> {
@@ -358,6 +362,39 @@ mod tests {
             "same host (with scheme/port variance) is internal"
         );
         assert_eq!(external, 1, "different host is external");
+    }
+
+    #[test]
+    fn test_grouped_extraction_migration_wraps_only_legacy_scalars() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE crawled_pages (id TEXT PRIMARY KEY, custom_extractions_json TEXT);
+             INSERT INTO crawled_pages VALUES
+                 ('legacy', '{\"price\":\"19.99\",\"missing\":null,\"links\":2,\"old\":[\"a\",\"b\"]}'),
+                 ('empty', NULL),
+                 ('broken', 'not-json');",
+        )
+        .unwrap();
+        let migration = MIGRATIONS
+            .iter()
+            .find(|(name, _)| *name == "025_grouped_extractions")
+            .unwrap();
+        conn.execute_batch(migration.1).unwrap();
+        let json: String = conn
+            .query_row(
+                "SELECT custom_extractions_json FROM crawled_pages WHERE id = 'legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let values: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(values["price"], serde_json::json!(["19.99"]));
+        assert_eq!(values["missing"], serde_json::json!([]));
+        assert_eq!(values["links"], serde_json::json!(2));
+        assert_eq!(values["old"], serde_json::json!(["a", "b"]));
+        assert!(column_names(&conn, "crawled_pages")
+            .iter()
+            .any(|column| column == "extraction_html_truncated"));
     }
 
     #[test]

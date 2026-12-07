@@ -54,6 +54,18 @@ impl<'a> CrawlRepo<'a> {
         Ok(pages)
     }
 
+    pub fn count_extraction_rows(&self, project_id: &str) -> Result<u32, AppError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(CASE e.type WHEN 'array' THEN json_array_length(e.value)
+                 WHEN 'null' THEN 0 ELSE 1 END), 0)
+             FROM crawled_pages p JOIN json_each(p.custom_extractions_json) e
+             WHERE p.project_id = ?1 AND json_valid(p.custom_extractions_json)",
+            params![project_id],
+            |row| row.get(0),
+        )?;
+        Ok(n.max(0) as u32)
+    }
+
     pub fn count_links(&self, project_id: &str) -> Result<u32, AppError> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM page_links WHERE project_id = ?1",
@@ -219,6 +231,7 @@ impl<'a> CrawlRepo<'a> {
             redirect_from_url: row.get(26)?,
             response_headers_json: row.get(28)?,
             custom_extractions_json: row.get(29)?,
+            extraction_html_truncated: false,
         })
     }
 

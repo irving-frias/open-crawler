@@ -239,13 +239,22 @@ pub async fn recrawl_page(
     let seo_audit_json = serde_json::to_string(&seo_audit).ok();
     let seo_score = Some(seo_audit.score);
 
-    // Inline assets for the HTML preview
+    // Inline assets for the HTML preview. Active extraction rules require the
+    // complete fetched source so recalculation does not silently lose matches.
+    let extraction_rules = {
+        let pid = project_id.clone();
+        with_repo(&state, move |repo| repo.get_custom_extractions(&pid)).await?
+    };
+    let mut extraction_html_truncated = false;
     let html_body = match crate::crawler::assets::inline_page_assets(&response.html, &url).await {
+        Ok(_inlined) if !extraction_rules.is_empty() => Some(response.html.clone()),
         Ok(inlined) => Some(inlined),
+        Err(_) if !extraction_rules.is_empty() => Some(response.html.clone()),
         Err(_) => {
             let html = &response.html;
             let max_bytes = 100 * 1024;
-            if html.len() > max_bytes {
+            extraction_html_truncated = html.len() > max_bytes;
+            if extraction_html_truncated {
                 Some(crate::crawler::truncate_bytes(html, max_bytes))
             } else {
                 Some(html.clone())
@@ -287,16 +296,14 @@ pub async fn recrawl_page(
     };
 
     // Custom extraction values for the fresh HTML, same rules as the crawl.
-    let custom_extractions_json = {
-        let pid = project_id.clone();
-        let rules = with_repo(&state, move |repo| repo.get_custom_extractions(&pid))
-            .await
-            .unwrap_or_default();
-        if rules.is_empty() {
-            None
-        } else {
-            serde_json::to_string(&crate::crawler::extraction::extract(&response.html, &rules)).ok()
-        }
+    let custom_extractions_json = if extraction_rules.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&crate::crawler::extraction::extract(
+            &response.html,
+            &extraction_rules,
+        ))
+        .ok()
     };
 
     let result = crate::models::CrawlResult {
@@ -343,6 +350,7 @@ pub async fn recrawl_page(
             serde_json::to_string(&response.headers).ok()
         },
         custom_extractions_json,
+        extraction_html_truncated,
     };
 
     // Save to DB

@@ -264,8 +264,8 @@ impl<'a> CrawlRepo<'a> {
         let (json_to_store, skeletons) = audit_to_store(&result.seo_audit_json);
         tx.execute(
             "INSERT INTO crawled_pages
-             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, seo_audit_skeletons, blocked, response_headers_json, custom_extractions_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
+             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, seo_audit_skeletons, blocked, response_headers_json, custom_extractions_json, extraction_html_truncated)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)",
             params![
                 result.id,
                 result.config_id,
@@ -299,6 +299,7 @@ impl<'a> CrawlRepo<'a> {
                 result.blocked as i32,
                 result.response_headers_json,
                 result.custom_extractions_json,
+                result.extraction_html_truncated as i32,
             ],
         )?;
 
@@ -465,13 +466,14 @@ impl<'a> CrawlRepo<'a> {
                     sql_box(result.blocked as i32),
                     sql_box(result.response_headers_json.clone()),
                     sql_box(result.custom_extractions_json.clone()),
+                    sql_box(result.extraction_html_truncated as i32),
                 ]
             })
             .collect();
         execute_multi_row_insert(
             &tx,
             "INSERT INTO crawled_pages
-             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, seo_audit_skeletons, blocked, response_headers_json, custom_extractions_json)
+             (id, config_id, project_id, url, status_code, title, meta_description, h1, canonical, size_bytes, load_time_ms, is_indexable, depth, parent_url, crawl_timestamp, html_lang, hreflang_json, semantic_issues_json, html_body, readability_score, content_hash, duplicate_group_id, keywords_json, og_json, pagespeed_score, pagespeed_json, seo_score, seo_audit_json, seo_audit_skeletons, blocked, response_headers_json, custom_extractions_json, extraction_html_truncated)
              VALUES",
             &rows,
         )?;

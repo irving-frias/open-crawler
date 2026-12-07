@@ -2,12 +2,14 @@
 //! crawled page of a project (Screaming Frog's "custom extraction").
 //!
 //! A rule is a name, a selector type (CSS selector, XPath subset — see
-//! [`crate::crawler::xpath`] — or regex) and a mode: `text` (first match's
-//! text), `attribute` (a named attribute of the first match) or `count`
-//! (number of matches). Rules live per project in the `custom_extractions`
-//! table; values are computed at crawl time (and on re-audit / on demand)
-//! and stored per page as a JSON object `{name: string|number|null}` in
-//! `crawled_pages.custom_extractions_json` (`null` = no match).
+//! [`crate::crawler::xpath`] — or regex) and a mode: `text` (every match's
+//! text), `attribute` (a named attribute from every matching element) or
+//! `count` (number of matches). Rules live per project in the
+//! `custom_extractions` table; values are computed at crawl time (and on
+//! re-audit / on demand) and stored per page as a JSON object
+//! `{name: string[]|number}` in `crawled_pages.custom_extractions_json`.
+//! An empty array means no match. Readers also accept the legacy scalar/null
+//! representation used before extraction v2.
 
 use regex::Regex;
 use scraper::{Html, Selector};
@@ -85,6 +87,50 @@ pub struct CustomExtraction {
     pub position: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractionSource {
+    StoredHtml,
+    Network,
+}
+
+/// One rule evaluated against one page. `value` stays an array for text and
+/// attribute rules, and a number for count rules, including empty results.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtractionRunResult {
+    pub rule_name: String,
+    pub value: serde_json::Value,
+    pub total: usize,
+    pub source: ExtractionSource,
+    pub html_truncated: bool,
+    pub applied: bool,
+}
+
+impl ExtractionRunResult {
+    pub fn new(
+        rule: &CustomExtraction,
+        value: serde_json::Value,
+        source: ExtractionSource,
+        html_truncated: bool,
+        applied: bool,
+    ) -> Self {
+        let total = match &value {
+            serde_json::Value::Array(values) => values.len(),
+            serde_json::Value::Number(number) => number.as_u64().unwrap_or(0) as usize,
+            serde_json::Value::Null => 0,
+            _ => 1,
+        };
+        Self {
+            rule_name: rule.name.clone(),
+            value,
+            total,
+            source,
+            html_truncated,
+            applied,
+        }
+    }
+}
+
 /// Checks a rule before it is saved: name and selector present, the selector
 /// parses for its type, and the mode fits the type (regex has no attributes).
 pub fn validate(rule: &CustomExtraction) -> Result<(), String> {
@@ -138,7 +184,7 @@ pub fn extract(
         .any(|r| matches!(r.selector_type, SelectorType::Css | SelectorType::Xpath));
     let doc = needs_doc.then(|| Html::parse_document(html));
     for rule in rules {
-        let value = extract_one_value(html, doc.as_ref(), rule).unwrap_or(serde_json::Value::Null);
+        let value = extract_one_value(html, doc.as_ref(), rule).unwrap_or(serde_json::json!([]));
         out.insert(rule.name.clone(), value);
     }
     out
@@ -166,21 +212,23 @@ fn extract_one_value(
             let sel = Selector::parse(&rule.selector)
                 .map_err(|e| format!("invalid CSS selector: {e:?}"))?;
             match rule.mode {
-                ExtractionMode::Text => Ok(doc
-                    .select(&sel)
-                    .next()
-                    .map(|el| {
-                        serde_json::Value::String(el.text().collect::<String>().trim().to_string())
-                    })
-                    .unwrap_or(serde_json::Value::Null)),
+                ExtractionMode::Text => Ok(serde_json::Value::Array(
+                    doc.select(&sel)
+                        .map(|el| {
+                            serde_json::Value::String(
+                                el.text().collect::<String>().trim().to_string(),
+                            )
+                        })
+                        .collect(),
+                )),
                 ExtractionMode::Attribute => {
                     let name = rule.attribute.clone().unwrap_or_default();
-                    Ok(doc
-                        .select(&sel)
-                        .next()
-                        .and_then(|el| el.attr(&name))
-                        .map(|v| serde_json::Value::String(v.to_string()))
-                        .unwrap_or(serde_json::Value::Null))
+                    Ok(serde_json::Value::Array(
+                        doc.select(&sel)
+                            .filter_map(|el| el.attr(&name))
+                            .map(|v| serde_json::Value::String(v.to_string()))
+                            .collect(),
+                    ))
                 }
                 ExtractionMode::Count => Ok(serde_json::Value::from(doc.select(&sel).count())),
             }
@@ -189,37 +237,39 @@ fn extract_one_value(
             let doc = doc.ok_or("no document for XPath extraction")?;
             match rule.mode {
                 ExtractionMode::Text => {
-                    // A top-level string(...) call always yields a string
-                    // ("" when nothing matches); a plain path yields null
-                    // when nothing matches.
+                    // XPath string() is a scalar function; node selections
+                    // return every node in document order.
                     if rule.selector.trim_start().starts_with("string(") {
-                        Ok(serde_json::Value::String(xpath::eval_string(
-                            doc,
-                            &rule.selector,
-                        )?))
+                        Ok(serde_json::Value::Array(vec![serde_json::Value::String(
+                            xpath::eval_string(doc, &rule.selector)?,
+                        )]))
                     } else {
                         let nodes = xpath::eval(doc, &rule.selector)?;
-                        Ok(nodes
-                            .into_iter()
-                            .next()
-                            .map(|n| serde_json::Value::String(n.string_value().trim().to_string()))
-                            .unwrap_or(serde_json::Value::Null))
+                        Ok(serde_json::Value::Array(
+                            nodes
+                                .into_iter()
+                                .map(|n| {
+                                    serde_json::Value::String(n.string_value().trim().to_string())
+                                })
+                                .collect(),
+                        ))
                     }
                 }
                 ExtractionMode::Attribute => {
                     let name = rule.attribute.clone().unwrap_or_default();
                     let nodes = xpath::eval(doc, &rule.selector)?;
-                    Ok(nodes
-                        .into_iter()
-                        .next()
-                        .and_then(|n| match n {
-                            xpath::XNode::Attr(v) => Some(serde_json::Value::String(v)),
-                            xpath::XNode::Element(el) => el
-                                .attr(&name)
-                                .map(|v| serde_json::Value::String(v.to_string())),
-                            xpath::XNode::Text(_) => None,
-                        })
-                        .unwrap_or(serde_json::Value::Null))
+                    Ok(serde_json::Value::Array(
+                        nodes
+                            .into_iter()
+                            .filter_map(|n| match n {
+                                xpath::XNode::Attr(v) => Some(serde_json::Value::String(v)),
+                                xpath::XNode::Element(el) => el
+                                    .attr(&name)
+                                    .map(|v| serde_json::Value::String(v.to_string())),
+                                xpath::XNode::Text(_) => None,
+                            })
+                            .collect(),
+                    ))
                 }
                 ExtractionMode::Count => Ok(serde_json::Value::from(xpath::eval_count(
                     doc,
@@ -230,14 +280,15 @@ fn extract_one_value(
         SelectorType::Regex => {
             let re = Regex::new(&rule.selector).map_err(|e| format!("invalid regex: {e}"))?;
             match rule.mode {
-                ExtractionMode::Text => Ok(re
-                    .captures(html)
-                    .and_then(|caps| {
-                        caps.get(1)
-                            .or_else(|| caps.get(0))
-                            .map(|m| serde_json::Value::String(m.as_str().to_string()))
-                    })
-                    .unwrap_or(serde_json::Value::Null)),
+                ExtractionMode::Text => Ok(serde_json::Value::Array(
+                    re.captures_iter(html)
+                        .filter_map(|caps| {
+                            caps.get(1)
+                                .or_else(|| caps.get(0))
+                                .map(|m| serde_json::Value::String(m.as_str().to_string()))
+                        })
+                        .collect(),
+                )),
                 ExtractionMode::Attribute => {
                     Err("regex extraction has no attributes; use text or count".into())
                 }
@@ -280,7 +331,7 @@ mod tests {
         let text = rule("title", SelectorType::Css, "title", ExtractionMode::Text);
         assert_eq!(
             extract_one(HTML, &text).unwrap(),
-            serde_json::Value::String("Test Page".into())
+            serde_json::json!(["Test Page"])
         );
         let mut attr = rule(
             "desc",
@@ -291,7 +342,7 @@ mod tests {
         attr.attribute = Some("content".into());
         assert_eq!(
             extract_one(HTML, &attr).unwrap(),
-            serde_json::Value::String("Page desc".into())
+            serde_json::json!(["Page desc"])
         );
         let count = rule("links", SelectorType::Css, "a", ExtractionMode::Count);
         assert_eq!(
@@ -304,10 +355,7 @@ mod tests {
             ".does-not-exist",
             ExtractionMode::Text,
         );
-        assert_eq!(
-            extract_one(HTML, &missing).unwrap(),
-            serde_json::Value::Null
-        );
+        assert_eq!(extract_one(HTML, &missing).unwrap(), serde_json::json!([]));
     }
 
     #[test]
@@ -315,7 +363,7 @@ mod tests {
         let text = rule("h1", SelectorType::Xpath, "//h1", ExtractionMode::Text);
         assert_eq!(
             extract_one(HTML, &text).unwrap(),
-            serde_json::Value::String("Hello World".into())
+            serde_json::json!(["Hello World"])
         );
         let mut attr = rule(
             "desc",
@@ -326,7 +374,7 @@ mod tests {
         attr.attribute = Some("content".into());
         assert_eq!(
             extract_one(HTML, &attr).unwrap(),
-            serde_json::Value::String("Page desc".into())
+            serde_json::json!(["Page desc"])
         );
         // An XPath ending in /@attr reads the attribute directly.
         let direct = rule(
@@ -337,7 +385,7 @@ mod tests {
         );
         assert_eq!(
             extract_one(HTML, &direct).unwrap(),
-            serde_json::Value::String("Page desc".into())
+            serde_json::json!(["Page desc"])
         );
         let count = rule(
             "prices",
@@ -350,10 +398,7 @@ mod tests {
             serde_json::Value::from(2)
         );
         let missing = rule("nope", SelectorType::Xpath, "//h9", ExtractionMode::Text);
-        assert_eq!(
-            extract_one(HTML, &missing).unwrap(),
-            serde_json::Value::Null
-        );
+        assert_eq!(extract_one(HTML, &missing).unwrap(), serde_json::json!([]));
     }
 
     #[test]
@@ -366,7 +411,7 @@ mod tests {
         );
         assert_eq!(
             extract_one(HTML, &price).unwrap(),
-            serde_json::Value::String("19.99".into())
+            serde_json::json!(["19.99", "9.99"])
         );
         let no_group = rule(
             "dollar",
@@ -376,7 +421,7 @@ mod tests {
         );
         assert_eq!(
             extract_one(HTML, &no_group).unwrap(),
-            serde_json::Value::String("$19".into())
+            serde_json::json!(["$19", "$9"])
         );
         let count = rule(
             "prices",
@@ -434,8 +479,8 @@ mod tests {
             ),
         ];
         let map = extract(HTML, &rules);
-        assert_eq!(map["h1"], serde_json::Value::String("Hello World".into()));
+        assert_eq!(map["h1"], serde_json::json!(["Hello World"]));
         assert_eq!(map["links"], serde_json::Value::from(2));
-        assert_eq!(map["price"], serde_json::Value::String("19.99".into()));
+        assert_eq!(map["price"], serde_json::json!(["19.99", "9.99"]));
     }
 }
