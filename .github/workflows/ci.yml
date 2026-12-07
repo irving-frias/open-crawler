@@ -223,7 +223,7 @@ jobs:
       # ubuntu-latest's default JDK 25 ("Unsupported class file major
       # version 69"), so pin the JDK — same as release.yml.
       - name: Setup Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
