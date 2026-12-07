@@ -70,17 +70,35 @@ typos = "0.10"
 # (src-tauri/rust-toolchain.toml); 0.14.0 va con 1.91+.
 typos-dict = "=0.14.0"
 unicase = "2"
-keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service"] }
+keyring = { version = "3", default-features = false, features = [
+  "apple-native",
+  "windows-native",
+  "sync-secret-service",
+] }
 dirs = "7.0.0"
 rmcp = { version = "3.11.0", features = ["server", "transport-io"] }
 schemars = { version = "1.2.3", features = ["derive"] }
 printpdf = { version = "0.8", default-features = false, features = ["png", "jpeg"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "rustls-tls", "socks", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "json",
+  "gzip",
+  "brotli",
+  "rustls-tls",
+  "socks",
+  "stream",
+] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "brotli", "rustls-tls", "socks", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "json",
+  "gzip",
+  "brotli",
+  "rustls-tls",
+  "socks",
+  "stream",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.1"

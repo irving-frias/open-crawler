@@ -15,7 +15,7 @@ export class MobileHistoryController {
   open(layer: MobileLayer) {
     if (this.layer === layer) return;
     this.layer = layer;
-    this.history.pushState({ ...(this.history.state ?? {}), [STATE_KEY]: layer }, '');
+    this.history.pushState({ ...this.history.state, [STATE_KEY]: layer }, '');
   }
 
   close(layer: MobileLayer) {

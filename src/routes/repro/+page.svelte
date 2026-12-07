@@ -55,6 +55,10 @@
             },
           ]),
           html_body:
+            // The escaped `<\/script>` is required: a literal closing script tag
+            // would end the Svelte `<script>` block. Oxlint's no-useless-escape
+            // does not make that distinction inside strings.
+            // oxlint-disable-next-line no-useless-escape
             '<!DOCTYPE html><html lang="es"><head><style>body{font-family:sans-serif;margin:0;padding:24px}h1{color:#222}</style><script>window.bad=1<\/script></head><body><div style="height:120px;background:#eee"><h1 style="height:80px">Titulo de ejemplo</h1></div><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="200" height="100" alt=""><div style="height:1800px"></div><h2>Fin</h2></body></html>',
         };
 
