@@ -198,6 +198,7 @@
       <div class="segmented" role="group" aria-label={m['config.list_source']()}>
         <Button
           variant={listSource === 'manual' ? 'default' : 'outline'}
+          aria-pressed={listSource === 'manual'}
           onclick={() => (listSource = 'manual')}
           disabled={status === 'running'}
         >
@@ -205,6 +206,7 @@
         </Button>
         <Button
           variant={listSource === 'sitemap' ? 'default' : 'outline'}
+          aria-pressed={listSource === 'sitemap'}
           onclick={() => (listSource = 'sitemap')}
           disabled={status === 'running'}
         >
@@ -222,9 +224,12 @@
           bind:value={urlList}
           placeholder={m['config.list_urls_placeholder']()}
           autocomplete="off"
+          autocapitalize="off"
+          inputmode="url"
+          aria-describedby="url-list-hint"
           spellcheck="false"
           disabled={status === 'running'}></textarea>
-        <p class="field-hint">
+        <p class="field-hint" id="url-list-hint">
           {m['config.list_urls_count']({ count: String(validListUrls.length) })}
         </p>
         <Button
@@ -247,9 +252,12 @@
           placeholder={m['config.list_sitemap_placeholder']()}
           disabled={status === 'running'}
           autocomplete="off"
+          autocapitalize="off"
+          inputmode="url"
+          aria-describedby="sitemap-url-hint"
           spellcheck="false"
         />
-        <p class="field-hint">{m['config.list_sitemap_hint']()}</p>
+        <p class="field-hint" id="sitemap-url-hint">{m['config.list_sitemap_hint']()}</p>
         <Button
           variant="outline"
           class="gap-1.5"
@@ -280,6 +288,11 @@
         bind:value={seedUrl}
         placeholder={m['config.seed_url_placeholder']()}
         disabled={status === 'running'}
+        autocomplete="url"
+        autocapitalize="off"
+        inputmode="url"
+        enterkeyhint="go"
+        aria-describedby={seedError ? 'seed-error' : undefined}
         aria-invalid={seedError ? 'true' : undefined}
         onblur={handleSeedBlur}
         oninput={() => {
@@ -287,7 +300,7 @@
         }}
       />
       {#if seedError}
-        <p class="field-error">{m['config.seed_url_invalid']()}</p>
+        <p class="field-error" id="seed-error" role="alert">{m['config.seed_url_invalid']()}</p>
       {/if}
     </div>
   {/if}
@@ -305,6 +318,7 @@
       <Input
         id="maxDepth"
         type="number"
+        inputmode="numeric"
         bind:value={maxDepth}
         min="1"
         max="100"
@@ -316,18 +330,23 @@
       <Input
         id="maxTime"
         type="number"
+        inputmode="numeric"
+        aria-describedby="max-time-hint"
         bind:value={maxCrawlTime}
         min="0"
         max="86400"
         disabled={status === 'running'}
       />
-      <p class="field-hint">{m['config.time_limit_hint']()}</p>
+      <p class="field-hint" id="max-time-hint">{m['config.time_limit_hint']()}</p>
     </div>
   </div>
 
   <details class="advanced" open={proxyUrl.trim() ? true : undefined}>
     <summary>
-      <span>{m['config.advanced_options']()}</span>
+      <span class="advanced-heading">
+        <span>{m['config.advanced_options']()}</span>
+        <span class="advanced-summary">{m['config.advanced_summary']()}</span>
+      </span>
       <span class="chevron"><ChevronDown class="size-4" /></span>
     </summary>
     <div class="advanced-body">
@@ -335,7 +354,10 @@
         <Label for="proxyUrl">{m['config.proxy_url']()}</Label>
         <Input
           id="proxyUrl"
-          type="text"
+          type="url"
+          inputmode="url"
+          autocapitalize="off"
+          autocomplete="off"
           bind:value={proxyUrl}
           placeholder={m['config.proxy_url_placeholder']()}
           disabled={status === 'running'}
@@ -372,6 +394,7 @@
             id="siteUser"
             type="text"
             bind:value={siteUser}
+            aria-describedby="site-auth-hint"
             placeholder={m['config.site_user_placeholder']()}
             autocomplete="off"
             disabled={status === 'running'}
@@ -383,13 +406,14 @@
             id="sitePass"
             type="password"
             bind:value={sitePass}
+            aria-describedby="site-auth-hint"
             placeholder={m['config.site_pass_placeholder']()}
             autocomplete="off"
             disabled={status === 'running'}
           />
         </div>
       </div>
-      <p class="field-hint">{m['config.site_auth_hint']()}</p>
+      <p class="field-hint" id="site-auth-hint">{m['config.site_auth_hint']()}</p>
       <div class="form-group">
         <Label for="cookies">{m['config.cookies']()}</Label>
         <textarea
@@ -399,9 +423,11 @@
           bind:value={cookies}
           placeholder={m['config.cookies_placeholder']()}
           autocomplete="off"
+          autocapitalize="off"
+          aria-describedby="cookies-hint"
           spellcheck="false"
           disabled={status === 'running'}></textarea>
-        <p class="field-hint">{m['config.cookies_hint']()}</p>
+        <p class="field-hint" id="cookies-hint">{m['config.cookies_hint']()}</p>
       </div>
     </div>
   </details>
@@ -420,15 +446,19 @@
       <span>{m['config.check_semantics']()}</span>
     </label>
     <label class="checkbox-label">
-      <Checkbox bind:checked={renderJs} disabled={status === 'running' || jsAvailable === false} />
+      <Checkbox
+        bind:checked={renderJs}
+        aria-describedby="render-js-hint"
+        disabled={status === 'running' || jsAvailable === false}
+      />
       <span>{m['config.render_js']()}</span>
     </label>
     {#if jsAvailable === false}
-      <p class="field-hint">
+      <p class="field-hint" id="render-js-hint">
         {jsMessage || m['config.render_js_unavailable']()}
       </p>
     {:else}
-      <p class="field-hint">{m['config.render_js_hint']()}</p>
+      <p class="field-hint" id="render-js-hint">{m['config.render_js_hint']()}</p>
     {/if}
   </div>
 
@@ -437,18 +467,20 @@
     <Input
       id="renderWaitMs"
       type="number"
+      inputmode="numeric"
+      aria-describedby="render-wait-hint"
       bind:value={renderWaitMs}
       min="0"
       max="30000"
       step="500"
       disabled={status === 'running' || !renderJs || jsAvailable === false}
     />
-    <p class="field-hint">{m['config.render_wait_ms_hint']()}</p>
+    <p class="field-hint" id="render-wait-hint">{m['config.render_wait_ms_hint']()}</p>
   </div>
 
   <div class="actions">
     {#if status === 'idle' || status === 'completed' || status === 'error'}
-      <Button onclick={handleStart} disabled={!canStart}>
+      <Button class="crawl-primary" onclick={handleStart} disabled={!canStart}>
         {resumableInfo
           ? m['config.resume']()
           : hasResults
@@ -594,6 +626,19 @@
     list-style: none;
   }
 
+  .advanced-heading {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .advanced-summary {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+
   .advanced summary::-webkit-details-marker {
     display: none;
   }
@@ -688,6 +733,35 @@
     .checkboxes {
       grid-template-columns: 1fr;
       gap: var(--space-md);
+    }
+
+    .advanced summary,
+    .checkbox-label {
+      min-height: 44px;
+    }
+
+    .cookies-input {
+      font-size: 16px;
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+
+    .actions :global(button),
+    .actions :global([data-slot='popover-trigger']) {
+      width: 100%;
+      min-height: 44px;
+    }
+
+    .actions :global(.crawl-primary) {
+      order: -1;
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
     }
   }
 

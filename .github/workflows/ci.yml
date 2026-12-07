@@ -113,10 +113,10 @@ jobs:
       - name: Build frontend (generates Paraglide files)
         run: bun run build
 
-      - name: ESLint
+      - name: Lint (oxlint + ESLint)
         run: bun run lint
 
-      - name: Prettier check
+      - name: Format check (oxfmt)
         run: bun run format:check
 
       - name: Svelte check

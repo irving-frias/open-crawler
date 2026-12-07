@@ -82,6 +82,20 @@
     rate > 0 && progress.queued > 0 ? Math.round(progress.queued / rate) : null
   );
 
+  let announcedBucket = $state(-1);
+  let progressAnnouncement = $state('');
+
+  $effect(() => {
+    const bucket = Math.min(100, Math.floor(progressPct / 25) * 25);
+    if (progress.crawled === 0 || bucket === announcedBucket) return;
+    announcedBucket = bucket;
+    progressAnnouncement = m['progress.announcement']({
+      percent: String(bucket),
+      crawled: progress.crawled.toString(),
+      queued: progress.queued.toString(),
+    });
+  });
+
   function formatDuration(totalSecs: number): string {
     const mins = Math.floor(totalSecs / 60);
     const secs = totalSecs % 60;
@@ -107,6 +121,9 @@
 
 {#if progress.crawled > 0 || progress.queued > 0}
   <section class="progress-section">
+    <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      {progressAnnouncement}
+    </p>
     <div class="progress-head">
       <h2>{m['progress.title']()}</h2>
       <span class="progress-pct">
@@ -279,6 +296,30 @@
     .progress-stats {
       flex-wrap: wrap;
       gap: var(--space-sm);
+    }
+
+    .progress-head {
+      flex-wrap: wrap;
+    }
+
+    .progress-head h2 {
+      flex: 1 1 auto;
+    }
+
+    .current-url {
+      flex-basis: 100%;
+      text-align: left;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      direction: ltr;
+    }
+
+    .progress-retry,
+    .progress-last-error {
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
 
     section {

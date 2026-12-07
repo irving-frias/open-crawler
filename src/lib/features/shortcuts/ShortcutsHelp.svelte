@@ -137,7 +137,7 @@
     position: fixed;
     inset: 0;
     z-index: 100;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--overlay-scrim);
     display: flex;
     justify-content: center;
     align-items: flex-start;

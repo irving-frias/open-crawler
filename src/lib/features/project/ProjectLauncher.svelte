@@ -193,7 +193,9 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+    padding: calc(10px + var(--safe-top)) max(16px, var(--safe-right)) 10px
+      max(16px, var(--safe-left));
+    border-bottom: 1px solid var(--border);
     background: var(--bg-sidebar);
     z-index: 20;
   }
@@ -206,11 +208,9 @@
 
   .logo {
     font-size: 1.1rem;
-    font-weight: 700;
-    background: var(--accent-gradient);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
+    font-weight: 750;
+    color: var(--accent);
+    letter-spacing: -0.025em;
     margin: 0;
     white-space: nowrap;
   }
@@ -274,14 +274,14 @@
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: var(--neu-raised-sm);
+    box-shadow: var(--shadow-xs);
     transition:
       box-shadow var(--transition-base),
       transform var(--transition-fast);
   }
 
   .launcher-card:hover {
-    box-shadow: var(--neu-raised-md);
+    box-shadow: var(--shadow-sm);
     transform: translateY(-1px);
   }
 
@@ -299,8 +299,8 @@
     width: 32px;
     height: 32px;
     border-radius: 9px;
-    background: var(--accent-gradient);
-    color: #fff;
+    background: var(--accent-solid);
+    color: var(--accent-foreground);
     font-size: 0.8rem;
     font-weight: 700;
     text-transform: uppercase;
@@ -368,5 +368,50 @@
     margin: 0;
     font-size: 0.75rem;
     color: var(--text-muted);
+  }
+
+  @media (max-width: 767px) {
+    .launcher-header {
+      flex-wrap: wrap;
+      padding: calc(10px + var(--safe-top)) max(12px, var(--safe-right)) 10px
+        max(12px, var(--safe-left));
+    }
+
+    .launcher-main {
+      padding: 16px max(16px, var(--safe-right)) calc(16px + var(--safe-bottom))
+        max(16px, var(--safe-left));
+    }
+
+    .project-create {
+      max-width: none;
+    }
+
+    .launcher-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .launcher-card,
+    .import-card {
+      max-width: none;
+    }
+
+    .launcher-card-name {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    :global(.launcher input),
+    :global(.launcher select),
+    :global(.launcher button) {
+      min-height: 44px;
+    }
+
+    :global(.launcher input) {
+      font-size: 16px;
+    }
+
+    :global(.launcher-delete) {
+      min-width: 44px;
+    }
   }
 </style>

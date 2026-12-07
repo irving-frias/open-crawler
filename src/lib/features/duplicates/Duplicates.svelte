@@ -279,4 +279,24 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  @media (max-width: 767px) {
+    .dup-row {
+      align-items: flex-start;
+      padding: 10px 0;
+    }
+
+    .dup-title,
+    .dup-url {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
+      overflow-wrap: anywhere;
+    }
+
+    button.dup-title-link,
+    :global(.duplicates button) {
+      min-height: 44px;
+    }
+  }
 </style>

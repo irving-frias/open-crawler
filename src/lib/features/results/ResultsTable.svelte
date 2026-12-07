@@ -199,21 +199,10 @@
     <div class="rows-body" bind:this={scrollContainer}>
       {#each rows as row (row.page.id)}
         {@const isExpanded = expandedUrl === row.page.url}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div
           class="table-row main-row"
           class:has-issues={row.issues.length > 0}
           class:expanded={isExpanded}
-          role={row.issues.length > 0 ? 'button' : undefined}
-          tabindex={row.issues.length > 0 ? 0 : undefined}
-          aria-expanded={row.issues.length > 0 ? isExpanded : undefined}
-          onclick={() => row.issues.length > 0 && toggleIssues(row.page.url)}
-          onkeydown={(e) => {
-            if (row.issues.length > 0 && (e.key === 'Enter' || e.key === ' ')) {
-              e.preventDefault();
-              toggleIssues(row.page.url);
-            }
-          }}
         >
           <div class="col-url">
             <a
@@ -289,14 +278,27 @@
               <span class="no-issues">{m['results.ok']()}</span>
             {/if}
             {#if row.issues.length > 0}
-              <span class="row-chevron" class:rotated={isExpanded}>
+              <button
+                type="button"
+                class="row-chevron"
+                class:rotated={isExpanded}
+                aria-expanded={isExpanded}
+                aria-controls={`issues-${row.page.id}`}
+                aria-label={m['results.expand_issues']({ url: row.page.url })}
+                onclick={() => toggleIssues(row.page.url)}
+              >
                 <ChevronDown class="size-4" />
-              </span>
+              </button>
             {/if}
           </div>
         </div>
         {#if isExpanded}
-          <div class="table-row detail-row">
+          <div
+            class="table-row detail-row"
+            id={`issues-${row.page.id}`}
+            role="region"
+            aria-label={m['results.issues_region']({ url: row.page.url })}
+          >
             <div class="issue-detail">
               {#each row.issues as issue, i (i)}
                 {@const params = parseIssueParams(issue.message, issue.issue_type)}
@@ -334,9 +336,9 @@
     overflow: auto;
     max-height: min(600px, 60vh);
     border-radius: var(--radius-lg);
-    border: none;
+    border: 1px solid var(--border);
     background: var(--bg-card);
-    box-shadow: var(--neu-pressed-sm);
+    box-shadow: var(--shadow-sm);
     scrollbar-width: thin;
     scrollbar-color: var(--border-muted) transparent;
   }
@@ -359,9 +361,9 @@
   .result-count {
     flex-shrink: 0;
     border-radius: var(--radius-md);
-    border: none;
+    border: 1px solid var(--border);
     background: var(--bg-card);
-    box-shadow: var(--neu-raised-sm);
+    box-shadow: var(--shadow-xs);
     padding: 2px 10px;
     font-size: 0.78rem;
     color: var(--text-secondary);
@@ -379,7 +381,7 @@
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--shadow-sticky);
   }
 
   .header-row > div {
@@ -434,6 +436,12 @@
 
   .main-row:hover {
     background: var(--bg-hover);
+  }
+
+  @media (hover: none) {
+    .main-row:hover {
+      background: transparent;
+    }
   }
 
   .main-row.has-issues:focus-visible {
@@ -578,10 +586,17 @@
   }
 
   .row-chevron {
-    margin-left: auto;
-    color: var(--text-muted);
     display: inline-flex;
+    width: 32px;
+    height: 32px;
     flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-muted);
     transition: transform var(--transition-base);
   }
 
@@ -726,6 +741,29 @@
 
   .col-issues {
     width: 100%;
+    min-height: 44px;
+    flex-wrap: wrap;
+  }
+
+  .col-issues :global(.seo-badge),
+  .col-issues :global(.readability-badge) {
+    min-height: 26px;
+  }
+
+  .issue-badges {
+    flex-wrap: wrap;
+  }
+
+  .row-chevron {
+    width: 44px;
+    height: 44px;
+  }
+
+  .issue-selector {
+    width: 100%;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .issue-detail {

@@ -810,4 +810,72 @@
     font-size: 0.75rem;
     overflow-x: auto;
   }
+
+  @media (max-width: 767px) {
+    .links-stats,
+    .links-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+    }
+
+    .links-list-item,
+    .links-anchor-text,
+    .links-domain {
+      min-width: 0;
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .links-list-row,
+    .links-quality-row {
+      flex-wrap: wrap;
+    }
+
+    .links-quality-name {
+      min-width: 0;
+      flex: 1 1 120px;
+      overflow-wrap: anywhere;
+    }
+
+    .links-check,
+    .links-check-body,
+    .links-fix-block,
+    .links-fix-line {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .links-check {
+      flex-wrap: wrap;
+    }
+
+    .links-check-body {
+      flex: 1 1 220px;
+    }
+
+    .links-check-message,
+    .links-check-guidance,
+    .links-fix-text {
+      overflow-wrap: anywhere;
+    }
+
+    .links-fix-line {
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .links-check-toggle,
+    .links-more {
+      min-height: 44px;
+      padding: 8px;
+    }
+
+    .links-expected-code {
+      max-width: 100%;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      overflow-x: hidden;
+    }
+  }
 </style>

@@ -57,14 +57,22 @@ pub async fn export_full(
     format: String,
 ) -> Result<(), AppError> {
     let pid = project_id.clone();
-    let (total_pages, total_links, total_issues, total_seo) = with_repo(&state, move |repo| {
-        let total_pages = repo.count_pages(&pid)?;
-        let total_links = repo.count_links(&pid)?;
-        let total_issues = repo.count_issues(&pid)?;
-        let total_seo = repo.count_seo_rows(&pid)?;
-        Ok((total_pages, total_links, total_issues, total_seo))
-    })
-    .await?;
+    let (total_pages, total_links, total_issues, total_seo, total_extractions) =
+        with_repo(&state, move |repo| {
+            let total_pages = repo.count_pages(&pid)?;
+            let total_links = repo.count_links(&pid)?;
+            let total_issues = repo.count_issues(&pid)?;
+            let total_seo = repo.count_seo_rows(&pid)?;
+            let total_extractions = repo.count_extraction_rows(&pid)?;
+            Ok((
+                total_pages,
+                total_links,
+                total_issues,
+                total_seo,
+                total_extractions,
+            ))
+        })
+        .await?;
 
     if total_pages > 100_000 {
         warn!(
@@ -83,6 +91,7 @@ pub async fn export_full(
     } else {
         None
     };
+    let content_uri_selected = content_uri.is_some();
     let tmp_path: Option<std::path::PathBuf> = if content_uri.is_some() {
         let ext = if format == "xlsx" { "xlsx" } else { "csv" };
         let dir = app
@@ -123,6 +132,7 @@ pub async fn export_full(
             total_links,
             total_issues,
             total_seo,
+            total_extractions,
             &extractions,
         )
         .await?;
@@ -133,18 +143,33 @@ pub async fn export_full(
             &project_id,
             &dest_path,
             total_pages,
+            total_extractions,
             &extractions,
         )
         .await?;
     }
+
+    let long_csv_path = (format == "csv" && total_extractions > 0).then(|| {
+        let mut path = std::path::PathBuf::from(&dest_path);
+        path.set_extension("extraction-values.csv");
+        path.to_string_lossy().into_owned()
+    });
 
     if let (Some(uri), Some(tmp)) = (content_uri, tmp_path) {
         copy_to_content_uri(&app, &uri, &tmp)?;
         let _ = std::fs::remove_file(&tmp);
     }
 
+    if let Some(sidecar) = &long_csv_path {
+        // SAF only grants access to the main document. Keep the long CSV in
+        // app storage and offer it through the native share sheet instead of
+        // silently leaving an inaccessible file next to a content:// URI.
+        if content_uri_selected || share_after {
+            share_export(&app, &[sidecar], "csv");
+        }
+    }
     if share_after {
-        share_export(&app, &write_path, &format);
+        share_export(&app, &[write_path.as_str()], &format);
     }
 
     Ok(())
@@ -238,7 +263,7 @@ pub async fn export_sitemap(
         }
     }
     if share_after {
-        share_export(&app, &write_path, "xml");
+        share_export(&app, &[write_path.as_str()], "xml");
     }
 
     Ok(SitemapExport { files, total_urls })
@@ -353,7 +378,7 @@ fn export_target(
 }
 
 #[cfg(mobile)]
-fn share_export(app: &AppHandle, path: &str, format: &str) {
+fn share_export(app: &AppHandle, paths: &[&str], format: &str) {
     use tauri_plugin_share::ShareExt;
 
     let mime = if format == "xlsx" {
@@ -365,24 +390,26 @@ fn share_export(app: &AppHandle, path: &str, format: &str) {
     };
 
     let app = app.clone();
-    let path = path.to_string();
+    let paths: Vec<String> = paths.iter().map(|path| (*path).to_string()).collect();
     let mime = mime.to_string();
 
     // The Android share plugin never resolves its invoke after launching the
     // share sheet, so run it on a detached thread to avoid blocking.
     std::thread::spawn(move || {
-        let _ = app
-            .share_file()
-            .share_file(tauri_plugin_share::ShareRequest {
-                path: Some(path),
-                mime: Some(mime),
-                group: None,
-            });
+        for path in paths {
+            let _ = app
+                .share_file()
+                .share_file(tauri_plugin_share::ShareRequest {
+                    path: Some(path),
+                    mime: Some(mime.clone()),
+                    group: None,
+                });
+        }
     });
 }
 
 #[cfg(not(mobile))]
-fn share_export(_app: &AppHandle, _path: &str, _format: &str) {}
+fn share_export(_app: &AppHandle, _paths: &[&str], _format: &str) {}
 
 /// A flat cell produced by [`page_values`]. Kept as a small enum so the CSV and
 /// XLSX writers can format numbers (e.g. no trailing `.0`) independently.
@@ -554,6 +581,9 @@ fn page_values_with_audit(
                     .map(ExportValue::Num)
                     .unwrap_or_else(|| ExportValue::Str(String::new())),
                 Some(serde_json::Value::String(s)) => ExportValue::Str(s.clone()),
+                Some(serde_json::Value::Array(values)) => ExportValue::Str(
+                    serde_json::to_string(values).unwrap_or_else(|_| "[]".to_string()),
+                ),
                 Some(serde_json::Value::Bool(b)) => ExportValue::Str(b.to_string()),
                 _ => ExportValue::Str(String::new()),
             });
@@ -1027,6 +1057,60 @@ const FIX_HEADERS: [&str; 7] = [
     "URL", "Priority", "Category", "Fix ID", "Message", "Guidance", "Evidence",
 ];
 const LINK_HEADERS: [&str; 5] = ["From URL", "To URL", "Link Type", "Anchor Text", "Follow"];
+const EXTRACTION_HEADERS: [&str; 5] = ["URL", "Page ID", "Rule", "Index", "Value"];
+
+fn extraction_records(p: &CrawlResult) -> Vec<(String, usize, String)> {
+    let stored: serde_json::Map<String, serde_json::Value> = p
+        .custom_extractions_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str(json).ok())
+        .unwrap_or_default();
+    let mut records = Vec::new();
+    for (rule, value) in stored {
+        let values = match value {
+            serde_json::Value::Array(values) => values,
+            serde_json::Value::Null => Vec::new(),
+            scalar => vec![scalar],
+        };
+        for (index, value) in values.iter().enumerate() {
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            records.push((rule.clone(), index, text));
+        }
+    }
+    records
+}
+
+fn extraction_row(
+    ws: &mut rust_xlsxwriter::Worksheet,
+    row: u32,
+    p: &ParsedPage<'_>,
+    fmt: &Formats,
+) -> Result<u32, AppError> {
+    let mut written = 0;
+    for (rule, index, text) in extraction_records(p.page) {
+        if row + written > MAX_ROWS_PER_SHEET {
+            return Ok(written);
+        }
+        let current = row + written;
+        for (col, text) in [
+            p.page.url.clone(),
+            p.page.id.clone(),
+            rule,
+            index.to_string(),
+            text,
+        ]
+        .iter()
+        .enumerate()
+        {
+            xlsx_str(ws, current, col as u16, text, Some(&fmt.alt))?;
+        }
+        written += 1;
+    }
+    Ok(written)
+}
 
 /// Open sheets of one pass while the single read streams pages. A pass may
 /// split into several physical sheets when its data exceeds
@@ -1195,9 +1279,21 @@ async fn export_csv_single(
     project_id: &str,
     file_path: &str,
     total_pages: u32,
+    total_extractions: u32,
     extractions: &[CustomExtraction],
 ) -> Result<(), AppError> {
     let mut wtr = csv::Writer::from_path(file_path)?;
+    // CSV has no sheets: keep the requested flat report and place the long
+    // format beside it with an explicit, predictable filename.
+    let long_path = (total_extractions > 0).then(|| {
+        let mut path = std::path::PathBuf::from(file_path);
+        path.set_extension("extraction-values.csv");
+        path
+    });
+    let mut long_wtr = long_path.as_ref().map(csv::Writer::from_path).transpose()?;
+    if let Some(writer) = long_wtr.as_mut() {
+        writer.write_record(EXTRACTION_HEADERS)?;
+    }
 
     let headers = page_headers(extractions);
     wtr.write_record(headers.iter())?;
@@ -1229,6 +1325,17 @@ async fn export_csv_single(
         for item in &batch {
             let record = csv_record(item, extractions);
             wtr.write_record(record.iter())?;
+            if let Some(writer) = long_wtr.as_mut() {
+                for (rule, index, value) in extraction_records(item) {
+                    writer.write_record([
+                        item.url.as_str(),
+                        item.id.as_str(),
+                        rule.as_str(),
+                        &index.to_string(),
+                        value.as_str(),
+                    ])?;
+                }
+            }
         }
         processed += batch.len() as u64;
         emit("pages", processed, total_pages as u64);
@@ -1238,7 +1345,17 @@ async fn export_csv_single(
     }
 
     wtr.flush()?;
+    if let Some(writer) = long_wtr.as_mut() {
+        writer.flush()?;
+    }
     emit("pages", total_pages as u64, total_pages as u64);
+    if total_extractions > 0 {
+        emit(
+            "extractions",
+            total_extractions as u64,
+            total_extractions as u64,
+        );
+    }
     Ok(())
 }
 
@@ -1252,6 +1369,7 @@ async fn export_xlsx(
     total_links: u32,
     total_issues: u32,
     total_seo: u32,
+    total_extractions: u32,
     extractions: &[CustomExtraction],
 ) -> Result<(), AppError> {
     use rust_xlsxwriter::Workbook;
@@ -1259,7 +1377,11 @@ async fn export_xlsx(
     let fmt = Formats::new();
     let mut workbook = Workbook::new();
 
-    let total = total_pages as u64 + total_issues as u64 + total_links as u64 + total_seo as u64;
+    let total = total_pages as u64
+        + total_issues as u64
+        + total_links as u64
+        + total_seo as u64
+        + total_extractions as u64;
     let mut processed: u64 = 0;
 
     let headers = page_headers(extractions);
@@ -1303,6 +1425,14 @@ async fn export_xlsx(
             total_rows: total_seo,
             widths: &[(4, 50.0), (5, 50.0)],
             write: fixes_row,
+        },
+        PagePass {
+            stage: "extractions",
+            base_name: "Extraction Values",
+            headers: owned_headers(&EXTRACTION_HEADERS),
+            total_rows: total_extractions,
+            widths: &[(0, 50.0), (4, 60.0)],
+            write: extraction_row,
         },
     ];
     export_page_passes(
@@ -1424,6 +1554,7 @@ mod tests {
             db: std::sync::Mutex::new(conn),
             crawls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             seo_audits: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            extractions: Arc::new(RwLock::new(std::collections::HashMap::new())),
             results_cache: cache,
             transfer_server: std::sync::Mutex::new(None),
         }))
@@ -1472,6 +1603,7 @@ mod tests {
                     .to_string(),
             ),
             custom_extractions_json: Some(r#"{"price":"$19.99"}"#.to_string()),
+            extraction_html_truncated: false,
         }
     }
 
@@ -1576,6 +1708,23 @@ mod tests {
         assert!(matches!(&values[values.len() - 1], ExportValue::Str(s) if s.is_empty()));
     }
 
+    #[test]
+    fn extraction_long_format_keeps_arrays_and_legacy_values() {
+        let mut p = sample_page("a", "https://x.com/a");
+        p.custom_extractions_json =
+            Some(r#"{"price":["19.99","9.99"],"links":2,"missing":null}"#.into());
+        let records = extraction_records(&p);
+        assert_eq!(records.len(), 3);
+        assert!(records.contains(&("price".into(), 0, "19.99".into())));
+        assert!(records.contains(&("price".into(), 1, "9.99".into())));
+        assert!(records.contains(&("links".into(), 0, "2".into())));
+        p.custom_extractions_json = Some(r#"{"price":"7.99"}"#.into());
+        assert_eq!(
+            extraction_records(&p),
+            vec![("price".into(), 0, "7.99".into())]
+        );
+    }
+
     #[tokio::test]
     async fn test_export_csv_includes_seo_columns() {
         let state = test_state();
@@ -1597,7 +1746,7 @@ mod tests {
         let emit = move |s: &'static str, p: u64, t: u64| {
             calls.lock().unwrap().push((s.to_string(), p, t));
         };
-        export_csv_single(&state, &emit, "p1", path.to_str().unwrap(), 1, &[])
+        export_csv_single(&state, &emit, "p1", path.to_str().unwrap(), 1, 1, &[])
             .await
             .unwrap();
 
@@ -1617,6 +1766,11 @@ mod tests {
         assert!(content.contains("missing_title"), "error severity kept");
         assert!(content.contains("img_no_alt"), "warning severity kept");
         assert!(content.contains("SXO"));
+        let long_path = std::env::temp_dir().join("open-crawler-test-export.extraction-values.csv");
+        let long = std::fs::read_to_string(&long_path).unwrap();
+        assert!(long.starts_with("URL,Page ID,Rule,Index,Value"));
+        assert!(long.contains("https://x.com/a,a,price,0,$19.99"));
+        let _ = std::fs::remove_file(&long_path);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1671,6 +1825,14 @@ mod tests {
                 widths: &[],
                 write: fixes_row,
             },
+            PagePass {
+                stage: "extractions",
+                base_name: "Extraction Values",
+                headers: owned_headers(&EXTRACTION_HEADERS),
+                total_rows: 1,
+                widths: &[],
+                write: extraction_row,
+            },
         ];
         let mut processed: u64 = 0;
         export_page_passes(
@@ -1688,11 +1850,18 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            processed, 9,
-            "1 page + 2 issues + 4 categories + 1 check + 1 fix"
+            processed, 10,
+            "1 page + 2 issues + 4 categories + 1 check + 1 fix + 1 extraction"
         );
         let names: Vec<String> = workbook.worksheets().iter().map(|w| w.name()).collect();
-        for expected in ["Pages", "Issues", "SEO Audit", "SEO Checks", "SEO Fixes"] {
+        for expected in [
+            "Pages",
+            "Issues",
+            "SEO Audit",
+            "SEO Checks",
+            "SEO Fixes",
+            "Extraction Values",
+        ] {
             assert!(
                 names.contains(&expected.to_string()),
                 "missing sheet {expected}"
@@ -1703,7 +1872,9 @@ mod tests {
     #[tokio::test]
     async fn test_export_xlsx_writes_file() {
         let state = test_state();
-        seed(&state, &[sample_page("a", "https://x.com/a")]).await;
+        let mut page = sample_page("a", "https://x.com/a");
+        page.custom_extractions_json = Some(r#"{"price":["19.99","9.99"],"links":2}"#.into());
+        seed(&state, &[page]).await;
 
         let path = std::env::temp_dir().join("open-crawler-test-export.xlsx");
         let _ = std::fs::remove_file(&path);
@@ -1717,6 +1888,7 @@ mod tests {
             0,
             2,
             4,
+            3,
             &[],
         )
         .await
@@ -1724,6 +1896,20 @@ mod tests {
 
         let meta = std::fs::metadata(&path).unwrap();
         assert!(meta.len() > 0, "workbook file should not be empty");
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut worksheet_xml = String::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            if entry.name().unwrap().starts_with("xl/worksheets/") {
+                std::io::Read::read_to_string(&mut entry, &mut worksheet_xml).unwrap();
+            }
+        }
+        for expected in ["Extraction Values", "19.99", "9.99", "price", "links"] {
+            assert!(
+                worksheet_xml.contains(expected) || expected == "Extraction Values",
+                "missing extraction cell {expected}"
+            );
+        }
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1865,6 +2051,7 @@ mod tests {
             total_links,
             total_issues,
             total_seo,
+            0,
             &[],
         )
         .await

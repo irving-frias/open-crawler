@@ -12,6 +12,31 @@
 <DialogPrimitive.Overlay
 	bind:ref
 	data-slot="dialog-overlay"
-	class={cn("bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 isolate z-50", className)}
+	class={cn("bg-black/40 supports-backdrop-filter:backdrop-blur-xs fixed inset-0 isolate z-50", className)}
 	{...restProps}
 />
+
+<style>
+	:global([data-slot='dialog-overlay'][data-open]) {
+		animation: overlay-enter 220ms var(--ease-enter) both;
+	}
+
+	:global([data-slot='dialog-overlay'][data-closed]) {
+		animation: overlay-exit var(--duration-exit) var(--ease-exit) both;
+	}
+
+	@keyframes overlay-enter {
+		from { opacity: 0; }
+		to { opacity: 1; }
+	}
+
+	@keyframes overlay-exit {
+		to { opacity: 0; }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:global([data-slot='dialog-overlay']) {
+			animation: none !important;
+		}
+	}
+</style>

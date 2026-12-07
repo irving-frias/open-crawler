@@ -31,6 +31,7 @@
     activeTab,
     resultsTotal = 0,
     collapsed = $bindable(false),
+    drawer = false,
     onSelect,
     onNewCrawl,
     onOpenSettings,
@@ -38,6 +39,7 @@
     activeTab: TabValue;
     resultsTotal?: number;
     collapsed?: boolean;
+    drawer?: boolean;
     onSelect: (tab: TabValue) => void;
     onNewCrawl: () => void;
     onOpenSettings: () => void;
@@ -100,7 +102,7 @@
   const countLabel = $derived(resultsTotal.toLocaleString());
 </script>
 
-<nav class="sidebar" class:collapsed aria-label={m['sidebar.primary']()}>
+<nav class="sidebar" class:collapsed class:drawer aria-label={m['sidebar.primary']()}>
   <div class="sidebar-scroll">
     {#each NAV_ZONES as zone (zone.id)}
       <div class="zone">
@@ -157,21 +159,23 @@
       <Settings class="nav-icon" />
       {#if !collapsed}<span class="nav-label">{m['settings.title']()}</span>{/if}
     </button>
-    <button
-      type="button"
-      class="nav-item collapse-btn"
-      aria-label={collapsed ? m['sidebar.expand']() : m['sidebar.collapse']()}
-      aria-expanded={!collapsed}
-      title={collapsed ? m['sidebar.expand']() : m['sidebar.collapse']()}
-      onclick={() => (collapsed = !collapsed)}
-    >
-      {#if collapsed}
-        <PanelLeftOpen class="nav-icon" />
-      {:else}
-        <PanelLeftClose class="nav-icon" />
-        <span class="nav-label">{m['sidebar.collapse']()}</span>
-      {/if}
-    </button>
+    {#if !drawer}
+      <button
+        type="button"
+        class="nav-item collapse-btn"
+        aria-label={collapsed ? m['sidebar.expand']() : m['sidebar.collapse']()}
+        aria-expanded={!collapsed}
+        title={collapsed ? m['sidebar.expand']() : m['sidebar.collapse']()}
+        onclick={() => (collapsed = !collapsed)}
+      >
+        {#if collapsed}
+          <PanelLeftOpen class="nav-icon" />
+        {:else}
+          <PanelLeftClose class="nav-icon" />
+          <span class="nav-label">{m['sidebar.collapse']()}</span>
+        {/if}
+      </button>
+    {/if}
   </div>
 </nav>
 
@@ -219,7 +223,7 @@
     gap: 10px;
     width: 100%;
     padding: 7px var(--space-sm);
-    border: none;
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-secondary);
@@ -244,6 +248,7 @@
   }
 
   .nav-item.active {
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
     background: var(--accent-subtle);
     color: var(--accent);
     font-weight: 600;
@@ -302,21 +307,30 @@
     padding-inline: 0;
   }
 
-  /* Interim responsive behaviour until UI-045 turns the sidebar into a
-     drawer: below 1024px it becomes a rail so navigation is never lost. */
+  .drawer .nav-item {
+    min-height: 44px;
+    padding-block: 10px;
+  }
+
+  .drawer .sidebar-footer {
+    padding-bottom: calc(var(--space-sm) + var(--safe-bottom));
+  }
+
+  /* Tablet keeps a rail; the phone drawer explicitly opts out. */
   @media (max-width: 1023px) {
-    .zone-title,
-    .nav-label,
-    .collapse-btn {
+    .sidebar:not(.drawer) .zone-title,
+    .sidebar:not(.drawer) .nav-label,
+    .sidebar:not(.drawer) .collapse-btn {
       display: none;
     }
 
-    .nav-item {
+    .sidebar:not(.drawer) .nav-item {
       justify-content: center;
+      min-height: 44px;
       padding-inline: 0;
     }
 
-    .nav-badge {
+    .sidebar:not(.drawer) .nav-badge {
       display: none;
     }
   }

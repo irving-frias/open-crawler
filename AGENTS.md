@@ -222,7 +222,7 @@ checks.rs (6 tests). i18n: `DICT`/`WHY`/`CHECK_FIXES` en `src/lib/seo-checks.ts`
 ### Fase 7 — Site resources: robots.txt, sitemap.xml y hreflang (F4.13) ✅ HECHO
 
 - **`seo/site.rs`** (nuevo): `SiteResource {status, body}`, `SiteResources {robots_txt,
-sitemap_xml}`, `origin_of()`, `fetch_site_resources(client, page_url)` cacheado por
+  sitemap_xml}`, `origin_of()`, `fetch_site_resources(client, page_url)` cacheado por
   origin (OnceLock<Mutex<HashMap>>, lifetime del proceso), `is_valid_sitemap()`
   (quick_xml: root `urlset`/`sitemapindex`, todas las etiquetas cerradas, EOF sin errores).
 - **`seo/audit.rs`**: `AuditContext` gana `site_resources: Option<Arc<SiteResources>>` y
@@ -285,7 +285,7 @@ para `get_results`; `get_page_detail` intacto (full). Test
 - Migración `016_perf_indexes.sql` (`migrations/mod.rs`): índices
   `idx_pages_project_{seo_score,load_ms,size_bytes,duplicate_group,title}`,
   `idx_links_project_internal_from`, tabla `page_keywords(project_id, page_id,
-keyword, count)` + backfill desde `keywords_json` vía `json_each` (una sola vez).
+  keyword, count)` + backfill desde `keywords_json` vía `json_each` (una sola vez).
 - Helpers `delete_page_keywords`/`save_page_keywords` (`crawl.rs`), llamados en
   `save_result` y `save_results_batch`; limpieza en `delete_project` y transfer.
 - `get_keywords` (analytics.rs) con agregación SQL (`SUM(count)`,
@@ -305,7 +305,7 @@ keyword, count)` + backfill desde `keywords_json` vía `json_each` (una sola vez
   para `issue_count`; `COUNT(DISTINCT url)` para total. Test
   `test_site_tree_pages_stream_batches`.
 - **`features/results/commands.rs`**: `get_site_tree_stream(app, state, project_id,
-batch_size=500)` emite eventos `site-tree-batch` `{project_id, nodes, total}`
+  batch_size=500)` emite eventos `site-tree-batch` `{project_id, nodes, total}`
   por lote (clones `pid`/`cursor` por iteración para el closure `move`) y devuelve
   el total. Registrado en `lib.rs` tras `get_site_tree_full`. `get_site_tree_full`
   intacto (sigue funcionando como fallback).
@@ -332,7 +332,7 @@ manteniendo el contenido ya renderizado mientras llegan más datos.
   límites 10/10/20/50 como antes. SQL de external domains extraído a
   `external_domain_rows_sql()`.
 - **Backend `db/repos/analytics.rs`**: `get_keywords_page(project_id, page,
-page_size)` → `(rows, total)` con `COUNT(DISTINCT keyword)`; `get_keywords`
+  page_size)` → `(rows, total)` con `COUNT(DISTINCT keyword)`; `get_keywords`
   delega en page 1.
 - **Comandos nuevos** en `features/links/commands.rs` y
   `features/analytics/commands.rs` (`get_orphan_pages_page`,
@@ -425,9 +425,71 @@ anterior de SEO y optimización ya está commiteado (`b3c28dd`, `3147f58`).
   Run `31925399852` success; release re-publicada con 19 assets (latest.json +
   .sig por plataforma) y endpoint `.../latest/download/latest.json` → 200.
 - Verificación local del fix: `bun run tauri bundle --target aarch64-apple-darwin
---bundles app,dmg` con `TAURI_SIGNING_PRIVATE_KEY` (de `.secrets/tauri.key`) y
+  --bundles app,dmg` con `TAURI_SIGNING_PRIVATE_KEY` (de `.secrets/tauri.key`) y
   password `opencrawler2026` genera `Open Crawler.app.tar.gz.sig`.
 
 **Guardar el password del keystore Android** (`bx067ADsyJeDRluvPazxW6aH9AHXpDkK`)
 — es el único respaldo; si se pierde no se pueden publicar actualizaciones del
 APK. Guardar también `android/opencrawler.keystore` en un gestor seguro.
+
+## Toolchain de lint/formato: oxc (oxlint + oxfmt) ✅ HECHO
+
+Migración híbrida aprobada: **oxc para JS/TS y formato**, ESLint solo para
+`.svelte`. Prettier eliminado.
+
+- **`oxlint`** (`.oxlintrc.json`): linta `.ts/.js/.svelte.ts` y los bloques
+  `<script>` de `.svelte`. Categoría `correctness` como error; plugins
+  `typescript`, `unicorn`, `oxc`. `typescript/no-explicit-any` off y
+  `no-unused-vars` con `argsIgnorePattern: ^_`.
+- **`oxfmt`** (`.oxfmtrc.json`): printWidth 100, singleQuote, trailingComma es5,
+  semi, `svelte: true` (usa `prettier-plugin-svelte` vendorizado + `svelte/compiler`).
+  `sortPackageJson: false` para no reordenar `package.json`.
+- **`.editorconfig` heredado**: hay un `.editorconfig` en `~/Sites/personal/` con
+  `indent_style = tab` que oxfmt hereda (Prettier lo ignoraba). Por eso
+  `.oxfmtrc.json` fija `useTabs: false` + `tabWidth: 2`; sin eso reformatea todo
+  el repo con tabs.
+- **ESLint** (`eslint.config.js`): solo `**/*.svelte`, con los presets
+  `svelte.configs['flat/recommended']` y `flat/prettier`, las reglas
+  `@typescript-eslint/*` de recommended y las core de `@eslint/js`.
+  `oxlint.buildFromOxlintConfigFile('.oxlintrc.json')` apaga las reglas que ya
+  reporta oxlint (evita duplicados).
+- **Motivo de mantener ESLint**: oxlint no linta plantillas Svelte y **omite las
+  reglas basadas en scope dentro de `.svelte`** (p. ej. `no-unused-vars`), porque
+  no ve el uso en el markup. ESLint conserva `@typescript-eslint/no-unused-vars`
+  (el único check de no-usados que entiende la plantilla) y las reglas `svelte/*`
+  (a11y, runas, navegación). `.svelte.ts` queda ignorado en ESLint: lo cubre oxlint.
+- **Scripts**: `lint` = `oxlint && eslint .`, `lint:fix`, `format` = `oxfmt .`,
+  `format:check` = `oxfmt --check .`. Nombres sin cambios → CI intacta.
+- **Notas**: en `src/routes/repro/+page.svelte` hay un
+  `oxlint-disable-next-line no-useless-escape` porque `<\/script>` es necesario
+  (oxlint no distingue ese caso en strings). `unicorn/no-useless-fallback-in-spread`
+  se corrigió en `src/lib/mobile-history.ts`.
+- Verificación: `bun run lint` 0, `bun run format:check` 0, `bun run check` 0,
+  `bun run test` 67 OK, `bun run build` OK, `bun audit` sin vulnerabilidades.
+- Si se quiere más cobertura: activar `suspicious`/`style` en `.oxlintrc.json`
+  (añade ~34 warnings, p. ej. `no-shadow`) o type-aware con `tsrs`/`tsgolint`.
+
+## Versiones de Tauri: npm ↔ Rust (obligatorio alinear)
+
+El CLI de Tauri **aborta el build** si la versión npm y la crate Rust no coinciden
+en major/minor (`@tauri-apps/api` ↔ `tauri`, `@tauri-apps/plugin-*` ↔
+`tauri-plugin-*`):
+
+```
+Found version mismatched Tauri packages...
+tauri (v2.12.7) : @tauri-apps/api (v2.13.0)
+```
+
+Regla: al actualizar paquetes npm hay que actualizar también las crates en
+`Cargo.lock` (y al revés). Ambos lockfiles se commitean y el CI usa
+`bun install --frozen-lockfile` + `cargo --locked`. Para subir una crate concreta:
+`cargo update -p tauri-plugin-dialog --precise 2.9.0` (el `cargo update` a secas
+puede no ver la versión si el índice local está cacheado). Comprobar el resultado
+con `bun tauri info` (lista las parejas npm/Rust).
+
+- **Incidente 2026-12** (run de CI con `tauri-action`): `@tauri-apps/api` 2.13.0,
+  `plugin-fs` 2.8.0 y `plugin-dialog` 2.9.0 vs crates `tauri` 2.12.7,
+  `tauri-plugin-fs` 2.7.1, `tauri-plugin-dialog` 2.8.4. Fix: crates a
+  2.13.0 / 2.8.0 / 2.9.0 y `rust-toolchain.toml` 1.92.0 → **1.94.0** (MSRV de
+  plugin-fs 2.8 / plugin-dialog 2.9; `rust-version` en `Cargo.toml` también a
+  1.94). El pin `typos-dict = "=0.14.0"` se mantiene (0.14.1+ pide 1.95).

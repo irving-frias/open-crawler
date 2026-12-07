@@ -38,7 +38,7 @@
 <style>
   .export-progress-bar {
     position: fixed;
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(16px + var(--safe-bottom));
     left: 50%;
     transform: translateX(-50%);
     z-index: 60;
@@ -78,5 +78,15 @@
     gap: 24px;
     font-size: 0.9rem;
     color: var(--text-secondary);
+  }
+
+  @media (max-width: 767px) {
+    .export-progress-bar {
+      bottom: calc(12px + var(--mobile-nav-offset));
+      width: auto;
+      right: max(12px, var(--safe-right));
+      left: max(12px, var(--safe-left));
+      transform: none;
+    }
   }
 </style>

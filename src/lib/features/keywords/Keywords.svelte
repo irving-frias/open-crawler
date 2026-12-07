@@ -205,4 +205,21 @@
     color: var(--text-muted);
     font-size: 0.78rem;
   }
+
+  @media (max-width: 767px) {
+    .kw-row {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      padding: 10px 8px;
+    }
+
+    .kw-name {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .kw-bar-track {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+  }
 </style>

@@ -889,4 +889,72 @@
       grid-template-columns: 1fr;
     }
   }
+
+  @media (max-width: 767px) {
+    .comparator {
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .comp-controls {
+      align-items: stretch;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .comp-field,
+    .comp-retention {
+      min-width: 0;
+      max-width: none;
+      width: 100%;
+    }
+
+    .comp-retention input {
+      width: 100%;
+      min-height: 44px;
+      font-size: 16px;
+    }
+
+    .comp-summary-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .comp-filters {
+      align-items: stretch;
+    }
+
+    .comp-filter-sep {
+      display: none;
+    }
+
+    .comp-diff-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 4px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .comp-diff-field,
+    .comp-diff-before,
+    .comp-diff-after {
+      min-width: 0;
+      max-width: none;
+      overflow-wrap: anywhere;
+    }
+
+    .comp-diff-arrow {
+      display: none;
+    }
+
+    .comp-kind-badge {
+      display: inline-flex;
+      margin: 4px 0 0;
+    }
+
+    .comp-url-link,
+    :global(.comparator button) {
+      min-height: 44px;
+    }
+  }
 </style>

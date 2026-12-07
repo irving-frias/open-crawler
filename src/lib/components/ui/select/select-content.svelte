@@ -43,3 +43,33 @@
 		<SelectScrollDownButton />
 	</SelectPrimitive.Content>
 </SelectPortal>
+
+<style>
+	:global([data-slot='select-content']) {
+		max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 16px);
+		max-height: var(--bits-select-content-available-height, calc(100dvh - 16px));
+		overscroll-behavior: contain;
+	}
+
+	:global([data-slot='select-content'][data-open]) {
+		animation-duration: 200ms;
+		animation-timing-function: var(--ease-enter);
+	}
+
+	:global([data-slot='select-content'][data-closed]) {
+		animation-duration: var(--duration-exit);
+		animation-timing-function: var(--ease-exit);
+	}
+
+	@media (max-width: 767px) {
+		:global([data-slot='select-content'] [data-slot='select-item']) {
+			min-height: 44px;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:global([data-slot='select-content']) {
+			animation: none !important;
+		}
+	}
+</style>

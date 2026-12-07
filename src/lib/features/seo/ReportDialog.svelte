@@ -1,11 +1,15 @@
 <script lang="ts">
   import { getSettings } from '#lib/api/settings.ts';
   import { getSeoOverview } from '#lib/api/seo.ts';
-  import { exportReportPdf, localizeWorklistIssues, type ReportOptions } from '#lib/api/report.ts';
+  import {
+    exportReportPdf,
+    localizeWorklistIssues,
+    openReportPdf,
+    type ReportOptions,
+  } from '#lib/api/report.ts';
   import type { SeoOverview } from '#lib/api/types.ts';
   import { m } from '#lib/paraglide/messages.js';
   import { getLocale } from '#lib/paraglide/runtime.js';
-  import { openPath } from '@tauri-apps/plugin-opener';
   import { toast } from 'svelte-sonner';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -71,7 +75,7 @@
         action: {
           label: m['report.open_file'](),
           onClick: () => {
-            openPath(result.path).catch((e) => toast.error(String(e)));
+            openReportPdf(result.path).catch((e) => toast.error(String(e)));
           },
         },
       });
@@ -91,15 +95,15 @@
     </Dialog.Header>
     <p class="text-sm text-muted-foreground">{m['report.description']()}</p>
     <div class="flex flex-col gap-3 py-2">
-      <label class="flex items-center gap-2 text-sm">
+      <label class="report-option flex items-center gap-2 text-sm">
         <input type="checkbox" bind:checked={includeSummary} />
         {m['report.summary']()}
       </label>
-      <label class="flex items-center gap-2 text-sm">
+      <label class="report-option flex items-center gap-2 text-sm">
         <input type="checkbox" bind:checked={includeWorklist} />
         {m['report.worklist']()}
       </label>
-      <label class="flex items-center gap-2 text-sm">
+      <label class="report-option flex items-center gap-2 text-sm">
         <input type="checkbox" bind:checked={includeTopUrls} />
         {m['report.top_urls']()}
       </label>
@@ -115,3 +119,24 @@
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
+
+<style>
+  .report-option {
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 767px) {
+    .report-option {
+      min-height: 44px;
+    }
+
+    :global([data-slot='dialog-content'] [data-slot='dialog-footer']) {
+      flex-direction: column-reverse;
+    }
+
+    :global([data-slot='dialog-content'] [data-slot='dialog-footer'] button) {
+      width: 100%;
+      min-height: 44px;
+    }
+  }
+</style>

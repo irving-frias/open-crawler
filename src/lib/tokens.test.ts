@@ -14,6 +14,17 @@ import { join, relative } from 'node:path';
 const SRC = join(process.cwd(), 'src');
 const IGNORED_DIRS = new Set(['paraglide', 'node_modules', 'build', '.svelte-kit']);
 const EXTENSIONS = ['.svelte', '.css', '.ts', '.js'];
+// Datos configurables por el usuario y fixtures, no colores del tema de la app.
+const COLOR_LITERAL_EXCEPTIONS = new Set([
+  'routes/repro/+page.svelte',
+  'lib/features/settings/SettingsModal.svelte',
+]);
+// Runtime CSS variables provided by Bits UI floating-element positioning.
+// They must not be defined locally: doing so would override the library.
+const EXTERNAL_TOKENS = new Set([
+  'bits-popover-content-available-height',
+  'bits-select-content-available-height',
+]);
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -85,7 +96,9 @@ describe('design tokens', () => {
   const { defined, used } = collect();
 
   it('no usa variables sin definir', () => {
-    const missing = [...used.keys()].filter((name) => !defined.has(name)).sort();
+    const missing = [...used.keys()]
+      .filter((name) => !defined.has(name) && !EXTERNAL_TOKENS.has(name))
+      .sort();
     const detail = missing.map((name) => `--${name} (${used.get(name)!.join(', ')})`);
     expect(detail, `Variables usadas pero no definidas:\n${detail.join('\n')}`).toEqual([]);
   });
@@ -129,6 +142,34 @@ describe('design tokens', () => {
     expect(css).not.toContain("[data-theme='system']");
   });
 
+  it('mantiene zoom, safe areas, targets táctiles y reduced motion', () => {
+    const viewport = readFileSync(join(SRC, 'app.html'), 'utf8');
+    expect(viewport).toContain('viewport-fit=cover');
+    expect(viewport).toContain('interactive-widget=resizes-content');
+    expect(viewport).not.toMatch(/maximum-scale|user-scalable\s*=\s*no/);
+
+    const tokens = readFileSync(join(SRC, 'lib/tokens.css'), 'utf8');
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      expect(tokens).toContain(`env(safe-area-inset-${side}, 0px)`);
+    }
+    expect(tokens).toContain('--touch-target: 44px');
+    expect(tokens).toContain('--ease-enter:');
+    expect(readFileSync(join(SRC, 'app.css'), 'utf8')).toContain(
+      '@media (prefers-reduced-motion: reduce)'
+    );
+  });
+
+  it('centraliza los colores del tema en tokens.css', () => {
+    const offenders: string[] = [];
+    for (const file of walk(SRC)) {
+      const rel = relative(SRC, file).replace(/\\/g, '/');
+      if (rel === 'lib/tokens.css' || COLOR_LITERAL_EXCEPTIONS.has(rel)) continue;
+      const source = readFileSync(file, 'utf8');
+      if (/#[\da-fA-F]{3,8}\b|\brgba?\(/.test(source)) offenders.push(rel);
+    }
+    expect(offenders, 'Colores definidos fuera de tokens.css').toEqual([]);
+  });
+
   it('los pares texto/fondo cumplen contraste AA (4.5:1) en ambos temas', () => {
     const css = readFileSync(join(SRC, 'lib/tokens.css'), 'utf8');
 
@@ -137,7 +178,7 @@ describe('design tokens', () => {
       ['light', "[data-theme='light']"],
     ] as const) {
       const block = themeBlock(css, selector);
-      const surfaces = ['bg-deep', 'bg-card', 'bg-hover'] as const;
+      const surfaces = ['bg-deep', 'bg-card', 'bg-hover', 'bg-sidebar'] as const;
       const textRoles = ['text', 'text-secondary', 'text-muted', 'accent'] as const;
 
       for (const role of textRoles) {
@@ -150,12 +191,54 @@ describe('design tokens', () => {
         }
       }
 
-      // Botones primarios: texto blanco sobre el relleno sólido.
-      const solid = contrast('#ffffff', hexToken(block, 'accent-solid'));
-      expect(
-        solid,
-        `${theme}: blanco sobre --accent-solid = ${solid.toFixed(2)}:1`
-      ).toBeGreaterThanOrEqual(4.5);
+      for (const role of ['text', 'accent'] as const) {
+        const ratio = contrast(hexToken(block, role), hexToken(block, 'accent-subtle'));
+        expect(
+          ratio,
+          `${theme}: --${role} sobre --accent-subtle = ${ratio.toFixed(2)}:1`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+
+      for (const solid of ['accent-solid', 'accent-solid-hover'] as const) {
+        const ratio = contrast('#ffffff', hexToken(block, solid));
+        expect(
+          ratio,
+          `${theme}: blanco sobre --${solid} = ${ratio.toFixed(2)}:1`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('mantiene contraste en estados y controles interactivos', () => {
+    const css = readFileSync(join(SRC, 'lib/tokens.css'), 'utf8');
+
+    for (const [theme, selector] of [
+      ['dark', "[data-theme='dark']"],
+      ['light', "[data-theme='light']"],
+    ] as const) {
+      const block = themeBlock(css, selector);
+      for (const state of ['success', 'warning', 'danger', 'info', 'purple'] as const) {
+        const ratio = contrast(hexToken(block, state), hexToken(block, `${state}-subtle`));
+        expect(
+          ratio,
+          `${theme}: texto --${state} sobre su superficie = ${ratio.toFixed(2)}:1`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const control of ['border', 'border-strong', 'border-focus'] as const) {
+        for (const surface of [
+          'bg-card',
+          'bg-deep',
+          'bg-hover',
+          'bg-sidebar',
+          'bg-input',
+        ] as const) {
+          const ratio = contrast(hexToken(block, control), hexToken(block, surface));
+          expect(
+            ratio,
+            `${theme}: --${control} sobre --${surface} = ${ratio.toFixed(2)}:1`
+          ).toBeGreaterThanOrEqual(3);
+        }
+      }
     }
   });
 });

@@ -38,7 +38,13 @@
   }
 </script>
 
-<div class="pagination">
+<nav
+  class="pagination"
+  aria-label={m['results.page_of']({
+    current: currentPage.toString(),
+    total: totalPages.toString(),
+  })}
+>
   <span class="pagination-info">
     {m['results.showing']({
       from: ((currentPage - 1) * pageSize + 1).toString(),
@@ -53,7 +59,7 @@
       class="btn-edge size-9"
       onclick={() => onGoToPage(1)}
       disabled={currentPage === 1}
-      aria-label="First page"
+      aria-label={m['results.first_page']()}
     >
       <ChevronsLeft class="size-4" />
     </Button>
@@ -63,7 +69,7 @@
       class="size-9"
       onclick={() => onGoToPage(currentPage - 1)}
       disabled={currentPage === 1}
-      aria-label="Previous page"
+      aria-label={m['results.previous_page']()}
     >
       <ChevronLeft class="size-4" />
     </Button>
@@ -88,7 +94,7 @@
       class="size-9"
       onclick={() => onGoToPage(currentPage + 1)}
       disabled={currentPage === totalPages}
-      aria-label="Next page"
+      aria-label={m['results.next_page']()}
     >
       <ChevronRight class="size-4" />
     </Button>
@@ -98,15 +104,15 @@
       class="btn-edge size-9"
       onclick={() => onGoToPage(totalPages)}
       disabled={currentPage === totalPages}
-      aria-label="Last page"
+      aria-label={m['results.last_page']()}
     >
       <ChevronsRight class="size-4" />
     </Button>
   </div>
-  <span class="pagination-page">
+  <span class="pagination-page" aria-live="polite">
     {m['results.page_of']({ current: currentPage.toString(), total: totalPages.toString() })}
   </span>
-</div>
+</nav>
 
 <style>
   .pagination {
@@ -151,8 +157,25 @@
       justify-content: center;
     }
 
-    :global(.btn-edge) {
+    :global(.btn-page),
+    :global(.page-ellipsis) {
       display: none;
+    }
+
+    .pagination-page {
+      order: -1;
+      width: 100%;
+      text-align: center;
+    }
+
+    .pagination-controls {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .pagination-controls :global(.size-9) {
+      width: 44px;
+      height: 44px;
     }
   }
 

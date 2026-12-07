@@ -455,6 +455,7 @@ mod tests {
             redirect_from_url: None,
             response_headers_json: None,
             custom_extractions_json: None,
+            extraction_html_truncated: false,
         }
     }
 

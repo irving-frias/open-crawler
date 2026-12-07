@@ -44,10 +44,13 @@ pub struct CrawlResult {
     /// faithful to what was actually served.
     #[serde(default)]
     pub response_headers_json: Option<String>,
-    /// Custom extraction values for this page (`{rule name: string|number|null}`),
-    /// computed from the project's rules at crawl time and on re-audit.
+    /// Custom extraction values (`{rule name: string[]|number}`), computed
+    /// from the project's rules at crawl time and on demand.
     #[serde(default)]
     pub custom_extractions_json: Option<String>,
+    /// The stored HTML is known to be an incomplete extraction source.
+    #[serde(default)]
+    pub extraction_html_truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1145,15 +1145,15 @@ impl CrawlEngine {
             serde_json::to_string(&seo_data.og_meta).ok()
         };
 
-        // Store first 100KB of HTML for DOM tree analysis
-        let html_body = {
-            let html = &response.html;
-            let max_bytes = 100 * 1024;
-            if html.len() > max_bytes {
-                Some(super::truncate_bytes(html, max_bytes))
-            } else {
-                Some(html.clone())
-            }
+        // Extraction must be reproducible from the stored document. Without
+        // rules retain the historical 100 KB preview; with rules keep all the
+        // fetched HTML (the fetcher still applies its own response-size cap).
+        let max_bytes = 100 * 1024;
+        let extraction_html_truncated = extractions.is_empty() && response.html.len() > max_bytes;
+        let html_body = if extraction_html_truncated {
+            Some(super::truncate_bytes(&response.html, max_bytes))
+        } else {
+            Some(response.html.clone())
         };
 
         let response_host = response.url.host_str();
@@ -1235,6 +1235,7 @@ impl CrawlEngine {
             redirect_from_url: response.redirect_from_url.clone(),
             response_headers_json,
             custom_extractions_json,
+            extraction_html_truncated,
         };
 
         // Send result to DbWriter (async, non-blocking)
@@ -1569,7 +1570,7 @@ mod tests {
         }
         assert_eq!(
             found.as_deref(),
-            Some(r#"{"heading":"Home","links":3}"#),
+            Some(r#"{"heading":["Home"],"links":3}"#),
             "extraction values must be computed from the fetched HTML"
         );
     }

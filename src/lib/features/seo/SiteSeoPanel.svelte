@@ -1284,4 +1284,80 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  @media (max-width: 767px) {
+    .seo-site-issue,
+    .seo-fix-block,
+    .seo-example,
+    .seo-affected-pages {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .seo-site-issue {
+      flex-wrap: wrap;
+      padding: 12px;
+    }
+
+    .seo-site-issue-body,
+    .seo-site-issue-detail,
+    .seo-fix-line {
+      width: 100%;
+      min-width: 0;
+    }
+
+    .seo-site-issue-message,
+    .seo-site-issue-guidance,
+    .seo-fix-text,
+    .seo-example-element {
+      overflow-wrap: anywhere;
+    }
+
+    .seo-site-issue-toggle,
+    .seo-example-xpath {
+      min-height: 44px;
+      padding: 8px 4px;
+    }
+
+    .seo-affected-head {
+      flex-wrap: wrap;
+    }
+
+    .seo-affected-page {
+      min-height: 52px;
+      align-items: flex-start;
+    }
+
+    .seo-affected-page-text strong,
+    .seo-affected-page-text small {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .seo-expected-code,
+    .seo-example-snippet {
+      max-width: 100%;
+      overflow-x: hidden;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .seo-example-xpath {
+      display: flex;
+      width: 100%;
+    }
+
+    .seo-example-xpath code {
+      overflow: visible;
+      text-overflow: clip;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    :global(.seo-site button) {
+      min-height: 44px;
+    }
+  }
 </style>

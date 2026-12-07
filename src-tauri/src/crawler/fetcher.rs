@@ -243,7 +243,7 @@ pub fn check_js_availability() -> JsAvailability {
             available: false,
             chrome_path: None,
             message:
-                "Chrome/Chromium not found. Install Google Chrome to enable JavaScript rendering."
+                "Chrome/Chromium not found. Install Google Chrome, Chromium, Brave or Edge to enable JavaScript rendering."
                     .to_string(),
         },
     }
