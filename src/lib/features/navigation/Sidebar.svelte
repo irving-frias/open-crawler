@@ -13,6 +13,7 @@
     PanelLeftClose,
     PanelLeftOpen,
     Plus,
+    Repeat,
     ScanSearch,
     Settings,
     TriangleAlert,
@@ -55,6 +56,7 @@
     comparator: GitCompare,
     duplicates: Files,
     keywords: KeyRound,
+    redirects: Repeat,
     schedule: CalendarClock,
     seo: Gauge,
     links: Link2,
@@ -88,6 +90,8 @@
         return m['tabs.duplicates']();
       case 'keywords':
         return m['tabs.keywords']();
+      case 'redirects':
+        return m['tabs.redirects']();
       case 'schedule':
         return m['tabs.schedule']();
       case 'seo':

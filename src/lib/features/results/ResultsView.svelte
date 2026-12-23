@@ -216,6 +216,12 @@
       <Keywords projectId={selectedProjectId} />
     {/if}
   </div>
+  <div class="tab-panel" hidden={activeTab !== 'redirects'}>
+    {#if components.redirects}
+      {@const Redirects = components.redirects}
+      <Redirects projectId={selectedProjectId} {onOpenDetail} />
+    {/if}
+  </div>
   <div class="tab-panel" hidden={activeTab !== 'schedule'}>
     {#if components.schedule}
       {@const SchedulePanel = components.schedule}

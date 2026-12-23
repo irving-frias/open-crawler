@@ -5,7 +5,9 @@ use tokio::sync::RwLock;
 
 use crate::error::AppError;
 use crate::features::with_repo;
-use crate::models::{AnchorAgg, DomainAgg, InternalLinking, LinkAnalysis};
+use crate::models::{
+    AnchorAgg, DomainAgg, InternalLinking, LinkAnalysis, RedirectChain, RedirectSummary,
+};
 use crate::AppState;
 
 #[tauri::command]
@@ -72,6 +74,32 @@ pub async fn get_top_anchors_page(
     with_repo(&state, move |repo| {
         repo.top_anchors_page(&project_id, page, page_size)
             .map(|(items, total)| (items, total as u32))
+    })
+    .await
+}
+
+/// Project-level redirect counters (permanent/temporary, chains, loops,
+/// broken targets) for the redirects report.
+#[tauri::command]
+pub async fn get_redirect_summary(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+) -> Result<RedirectSummary, AppError> {
+    with_repo(&state, move |repo| repo.redirect_summary(&project_id)).await
+}
+
+/// Paginated redirect chains captured during the crawl, filtered by `all`,
+/// `chain`, `loop`, `temporary` or `broken`.
+#[tauri::command]
+pub async fn get_redirect_chains_page(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+    filter: String,
+    page: u32,
+    page_size: u32,
+) -> Result<(Vec<RedirectChain>, u32), AppError> {
+    with_repo(&state, move |repo| {
+        repo.get_redirect_chains_page(&project_id, &filter, page, page_size)
     })
     .await
 }

@@ -648,3 +648,32 @@ export interface FixSuggestion {
   suggestion: string;
   corrected_html?: string | null;
 }
+
+export interface RedirectHopRow {
+  from_url: string;
+  to_url: string;
+  status_code: number;
+  hop_index: number;
+}
+
+export interface RedirectChain {
+  page_id: string;
+  page_url: string;
+  final_status: number | null;
+  title: string | null;
+  hops: RedirectHopRow[];
+  is_chain: boolean;
+  is_loop: boolean;
+  is_temporary: boolean;
+  has_broken_target: boolean;
+}
+
+export interface RedirectSummary {
+  total_redirected: number;
+  total_hops: number;
+  permanent: number;
+  temporary: number;
+  chains: number;
+  loops: number;
+  broken_targets: number;
+}

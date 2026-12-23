@@ -3,6 +3,7 @@ pub mod crawl_config;
 pub mod crawl_result;
 pub mod link_analysis;
 pub mod project;
+pub mod redirects;
 pub mod schedule;
 pub mod seo;
 
@@ -22,6 +23,7 @@ pub use link_analysis::{
     LinkAnalysis, OrphanPage, RankedUrl,
 };
 pub use project::{CreateProjectRequest, Project, RenameProjectRequest};
+pub use redirects::{RedirectChain, RedirectHopRow, RedirectSummary};
 pub use schedule::{CreateScheduledJobRequest, ScheduledJob, UpdateScheduledJobRequest};
 pub use seo::{
     GradeCount, HealthPoint, HealthScore, SeoCategoryAvg, SeoIssueCount, SeoIssuePage,

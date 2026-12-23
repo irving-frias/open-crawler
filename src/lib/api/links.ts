@@ -1,5 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { AnchorAgg, DomainAgg, InternalLinking, LinkAnalysis } from './types';
+import type {
+  AnchorAgg,
+  DomainAgg,
+  InternalLinking,
+  LinkAnalysis,
+  RedirectChain,
+  RedirectSummary,
+} from './types';
 
 export function getLinkAnalysis(projectId: string): Promise<LinkAnalysis> {
   return invoke<LinkAnalysis>('get_link_analysis', { projectId });
@@ -44,6 +51,24 @@ export function getExternalDomainsPage(
 ): Promise<[DomainAgg[], number]> {
   return invoke<[DomainAgg[], number]>('get_external_domains_page', {
     projectId,
+    page,
+    pageSize,
+  });
+}
+
+export function getRedirectSummary(projectId: string): Promise<RedirectSummary> {
+  return invoke<RedirectSummary>('get_redirect_summary', { projectId });
+}
+
+export function getRedirectChainsPage(
+  projectId: string,
+  filter: string,
+  page: number,
+  pageSize: number
+): Promise<[RedirectChain[], number]> {
+  return invoke<[RedirectChain[], number]>('get_redirect_chains_page', {
+    projectId,
+    filter,
     page,
     pageSize,
   });

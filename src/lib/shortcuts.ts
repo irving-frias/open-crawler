@@ -26,6 +26,7 @@ const VIEW_TABS: { tab: TabValue; label: () => string; key: string }[] = [
   { tab: 'comparator', label: () => m['tabs.comparator'](), key: 'c' },
   { tab: 'duplicates', label: () => m['tabs.duplicates'](), key: '' },
   { tab: 'keywords', label: () => m['tabs.keywords'](), key: '' },
+  { tab: 'redirects', label: () => m['tabs.redirects'](), key: '' },
   { tab: 'schedule', label: () => m['tabs.schedule'](), key: '' },
   { tab: 'seo', label: () => m['tabs.seo'](), key: '' },
   { tab: 'links', label: () => m['tabs.links'](), key: '' },

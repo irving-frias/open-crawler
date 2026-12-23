@@ -51,6 +51,7 @@ export type TabValue =
   | 'comparator'
   | 'duplicates'
   | 'keywords'
+  | 'redirects'
   | 'schedule'
   | 'seo'
   | 'links'

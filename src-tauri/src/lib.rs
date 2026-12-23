@@ -255,6 +255,8 @@ pub fn run() {
             crate::commands::get_dead_end_pages_page,
             crate::commands::get_top_anchors_page,
             crate::commands::get_external_domains_page,
+            crate::commands::get_redirect_summary,
+            crate::commands::get_redirect_chains_page,
             // snapshots
             crate::commands::list_crawl_snapshots,
             crate::commands::compare_crawls_page,

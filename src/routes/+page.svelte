@@ -78,6 +78,7 @@
     if (tab === 'comparator') return m['tabs.comparator']();
     if (tab === 'duplicates') return m['tabs.duplicates']();
     if (tab === 'keywords') return m['tabs.keywords']();
+    if (tab === 'redirects') return m['tabs.redirects']();
     if (tab === 'schedule') return m['tabs.schedule']();
     if (tab === 'seo') return m['tabs.seo']();
     if (tab === 'links') return m['tabs.links']();

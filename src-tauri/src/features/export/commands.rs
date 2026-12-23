@@ -57,19 +57,21 @@ pub async fn export_full(
     format: String,
 ) -> Result<(), AppError> {
     let pid = project_id.clone();
-    let (total_pages, total_links, total_issues, total_seo, total_extractions) =
+    let (total_pages, total_links, total_issues, total_seo, total_extractions, total_redirects) =
         with_repo(&state, move |repo| {
             let total_pages = repo.count_pages(&pid)?;
             let total_links = repo.count_links(&pid)?;
             let total_issues = repo.count_issues(&pid)?;
             let total_seo = repo.count_seo_rows(&pid)?;
             let total_extractions = repo.count_extraction_rows(&pid)?;
+            let total_redirects = repo.count_redirects(&pid)?;
             Ok((
                 total_pages,
                 total_links,
                 total_issues,
                 total_seo,
                 total_extractions,
+                total_redirects,
             ))
         })
         .await?;
@@ -133,6 +135,7 @@ pub async fn export_full(
             total_issues,
             total_seo,
             total_extractions,
+            total_redirects,
             &extractions,
         )
         .await?;
@@ -1057,6 +1060,17 @@ const FIX_HEADERS: [&str; 7] = [
     "URL", "Priority", "Category", "Fix ID", "Message", "Guidance", "Evidence",
 ];
 const LINK_HEADERS: [&str; 5] = ["From URL", "To URL", "Link Type", "Anchor Text", "Follow"];
+const REDIRECT_HEADERS: [&str; 9] = [
+    "URL",
+    "Hop",
+    "From URL",
+    "To URL",
+    "Status Code",
+    "Chain Length",
+    "Loop",
+    "Temporary",
+    "Final Status",
+];
 const EXTRACTION_HEADERS: [&str; 5] = ["URL", "Page ID", "Rule", "Index", "Value"];
 
 fn extraction_records(p: &CrawlResult) -> Vec<(String, usize, String)> {
@@ -1370,6 +1384,7 @@ async fn export_xlsx(
     total_issues: u32,
     total_seo: u32,
     total_extractions: u32,
+    total_redirects: u32,
     extractions: &[CustomExtraction],
 ) -> Result<(), AppError> {
     use rust_xlsxwriter::Workbook;
@@ -1381,7 +1396,8 @@ async fn export_xlsx(
         + total_issues as u64
         + total_links as u64
         + total_seo as u64
-        + total_extractions as u64;
+        + total_extractions as u64
+        + total_redirects as u64;
     let mut processed: u64 = 0;
 
     let headers = page_headers(extractions);
@@ -1507,6 +1523,76 @@ async fn export_xlsx(
         }
         finalize_sheet(ws, sheet_rows.saturating_sub(1), 5)?;
         apply_widths(ws, &[(1, 60.0)])?;
+    }
+
+    // === Redirects sheet (one row per captured hop) ===
+    if total_redirects > 0 {
+        let pid = project_id.to_string();
+        let chains =
+            with_repo_arc(state, move |repo| repo.get_redirect_chains_for_export(&pid)).await?;
+        let num_sheets = sheet_count(total_redirects);
+        let mut sheet_idx: usize = 0;
+        let mut ws = workbook
+            .add_worksheet_with_constant_memory()
+            .map_err(|e| AppError::Crawl(e.to_string()))?;
+        ws.set_name(sheet_name("Redirects", 0, num_sheets))
+            .map_err(|e| AppError::Crawl(e.to_string()))?;
+        for (col, h) in REDIRECT_HEADERS.iter().enumerate() {
+            xlsx_str(ws, 0, col as u16, h, Some(&fmt.header))?;
+        }
+        let mut sheet_rows: u32 = 1;
+        let mut written: u64 = 0;
+        for chain in &chains {
+            for hop in &chain.hops {
+                if sheet_rows > MAX_ROWS_PER_SHEET {
+                    finalize_sheet(ws, MAX_ROWS_PER_SHEET, REDIRECT_HEADERS.len() as u16)?;
+                    apply_widths(ws, &[(1, 60.0), (2, 60.0)])?;
+                    sheet_idx += 1;
+                    ws = workbook
+                        .add_worksheet_with_constant_memory()
+                        .map_err(|e| AppError::Crawl(e.to_string()))?;
+                    ws.set_name(sheet_name("Redirects", sheet_idx, num_sheets))
+                        .map_err(|e| AppError::Crawl(e.to_string()))?;
+                    for (col, h) in REDIRECT_HEADERS.iter().enumerate() {
+                        xlsx_str(ws, 0, col as u16, h, Some(&fmt.header))?;
+                    }
+                    sheet_rows = 1;
+                }
+                let r = sheet_rows;
+                let f = if r.is_multiple_of(2) {
+                    Some(&fmt.alt)
+                } else {
+                    None
+                };
+                xlsx_str(ws, r, 0, &chain.page_url, f)?;
+                ws.write_number(r, 1, hop.hop_index as f64)
+                    .map_err(|e| AppError::Crawl(e.to_string()))?;
+                xlsx_str(ws, r, 2, &hop.from_url, f)?;
+                xlsx_str(ws, r, 3, &hop.to_url, f)?;
+                ws.write_number(r, 4, hop.status_code as f64)
+                    .map_err(|e| AppError::Crawl(e.to_string()))?;
+                ws.write_number(r, 5, chain.hops.len() as f64)
+                    .map_err(|e| AppError::Crawl(e.to_string()))?;
+                xlsx_str(ws, r, 6, if chain.is_loop { "Yes" } else { "No" }, f)?;
+                xlsx_str(ws, r, 7, if chain.is_temporary { "Yes" } else { "No" }, f)?;
+                if let Some(status) = chain.final_status {
+                    ws.write_number(r, 8, status as f64)
+                        .map_err(|e| AppError::Crawl(e.to_string()))?;
+                } else {
+                    xlsx_str(ws, r, 8, "", f)?;
+                }
+                sheet_rows += 1;
+                written += 1;
+            }
+        }
+        finalize_sheet(
+            ws,
+            sheet_rows.saturating_sub(1),
+            REDIRECT_HEADERS.len() as u16,
+        )?;
+        apply_widths(ws, &[(1, 60.0), (2, 60.0)])?;
+        processed += written;
+        emit("redirects", processed, total);
     }
 
     workbook
@@ -1889,6 +1975,7 @@ mod tests {
             2,
             4,
             3,
+            0,
             &[],
         )
         .await
@@ -2051,6 +2138,7 @@ mod tests {
             total_links,
             total_issues,
             total_seo,
+            0,
             0,
             &[],
         )
