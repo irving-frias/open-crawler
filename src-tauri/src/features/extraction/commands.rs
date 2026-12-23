@@ -397,6 +397,7 @@ mod tests {
             crawls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             seo_audits: Arc::new(RwLock::new(std::collections::HashMap::new())),
             extractions: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            recrawls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             results_cache: Arc::new(std::sync::Mutex::new(lru::LruCache::new(
                 std::num::NonZeroUsize::new(8).unwrap(),
             ))),

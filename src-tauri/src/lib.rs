@@ -54,6 +54,13 @@ pub struct ExtractionState {
     pub progress: crate::features::extraction::commands::ExtractionProgress,
 }
 
+/// Tracks a running bulk recrawl (failed or selected pages) per project so it
+/// can be polled and cancelled independently, like the SEO re-audit.
+pub struct RecrawlState {
+    pub cancellation: tokio_util::sync::CancellationToken,
+    pub progress: crate::features::results::commands::RecrawlProgress,
+}
+
 type ResultsCacheArc = std::sync::Arc<
     std::sync::Mutex<lru::LruCache<ResultsCacheKey, (Vec<crate::models::CrawlResult>, u32)>>,
 >;
@@ -63,6 +70,7 @@ pub struct AppState {
     pub crawls: Arc<RwLock<HashMap<String, CrawlState>>>,
     pub seo_audits: Arc<RwLock<HashMap<String, SeoAuditState>>>,
     pub extractions: Arc<RwLock<HashMap<String, ExtractionState>>>,
+    pub recrawls: Arc<RwLock<HashMap<String, RecrawlState>>>,
     pub results_cache: ResultsCacheArc,
     pub transfer_server: std::sync::Mutex<Option<crate::transfer::server::TransferServerState>>,
 }
@@ -106,6 +114,7 @@ pub fn open_app_state(db_path: &std::path::Path) -> Result<AppState, crate::erro
         crawls: Arc::new(RwLock::new(HashMap::new())),
         seo_audits: Arc::new(RwLock::new(HashMap::new())),
         extractions: Arc::new(RwLock::new(HashMap::new())),
+        recrawls: Arc::new(RwLock::new(HashMap::new())),
         results_cache: Arc::new(Mutex::new(lru::LruCache::new(
             NonZeroUsize::new(512).unwrap(),
         ))),
@@ -241,6 +250,10 @@ pub fn run() {
             crate::commands::get_page_html,
             crate::commands::inline_assets,
             crate::commands::recrawl_page,
+            crate::commands::count_failed_pages,
+            crate::commands::start_bulk_recrawl,
+            crate::commands::get_recrawl_status,
+            crate::commands::stop_recrawl,
             crate::commands::capture_page_screenshot,
             // analytics
             crate::commands::get_dashboard_stats,

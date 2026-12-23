@@ -1,17 +1,47 @@
 use std::sync::Arc;
 
+use futures::StreamExt;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
 use tracing::info;
 
 use crate::crawler::fetcher::HtmlFetcher;
 use crate::error::AppError;
-use crate::features::with_repo;
+use crate::features::{with_repo, with_repo_arc};
 use crate::models::{
     CrawlResult, FilterOptions, IssueCount, PageDetail, PaginatedResults, SiteTreeFullNode,
     SiteTreeNode,
 };
-use crate::AppState;
+use crate::{AppState, RecrawlState};
+
+/// Progress of a bulk recrawl (failed or selected pages) for one project.
+#[derive(Debug, Clone, Serialize)]
+pub struct RecrawlProgress {
+    pub project_id: String,
+    pub processed: u32,
+    pub total: u32,
+    pub succeeded: u32,
+    pub failed: u32,
+    pub percent: f32,
+}
+
+impl RecrawlProgress {
+    fn new(project_id: &str, total: u32) -> Self {
+        Self {
+            project_id: project_id.to_string(),
+            processed: 0,
+            total,
+            succeeded: 0,
+            failed: 0,
+            percent: if total == 0 { 100.0 } else { 0.0 },
+        }
+    }
+}
+
+/// How many pages the bulk recrawl processes in parallel.
+const RECRAWL_CONCURRENCY: usize = 4;
 
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -172,15 +202,20 @@ pub async fn inline_assets(html: String, base_url: String) -> Result<String, App
     crate::crawler::assets::inline_page_assets(&html, &url).await
 }
 
-#[tauri::command]
-pub async fn recrawl_page(
-    state: State<'_, Arc<RwLock<AppState>>>,
-    http: State<'_, reqwest::Client>,
-    page_id: String,
+/// Re-fetches one page, re-runs the parser and SEO audit, and persists the
+/// fresh result in place. Shared by the single-page command (which captures a
+/// screenshot and inlines assets for the HTML preview) and the bulk recrawl
+/// (which skips both for speed).
+pub(crate) async fn recrawl_page_internal(
+    state: &Arc<RwLock<AppState>>,
+    http: &reqwest::Client,
+    page_id: &str,
+    capture_screenshot: bool,
+    inline_assets: bool,
 ) -> Result<CrawlResult, AppError> {
     // Get the original page data
-    let pid = page_id.clone();
-    let original = with_repo(&state, move |repo| repo.get_page_detail(&pid))
+    let pid = page_id.to_string();
+    let original = with_repo_arc(state, move |repo| repo.get_page_detail(&pid))
         .await?
         .page;
 
@@ -193,7 +228,7 @@ pub async fn recrawl_page(
 
     // Reuse the project's cookies and Basic Auth so authenticated pages stay reachable.
     let project_id_cfg = project_id.clone();
-    let config = with_repo(&state, move |repo| {
+    let config = with_repo_arc(state, move |repo| {
         repo.get_latest_session_config(&project_id_cfg)
     })
     .await?;
@@ -206,7 +241,7 @@ pub async fn recrawl_page(
     // Fetch the page
     let user_agent = crate::models::crawl_config::IMPLICIT_USER_AGENT;
     let fetcher = crate::crawler::fetcher::HttpFetcher::new(
-        Some(http.inner().clone()),
+        Some(http.clone()),
         user_agent,
         30000,
         Vec::new(),
@@ -233,7 +268,7 @@ pub async fn recrawl_page(
             response_headers: response.headers.clone(),
             site_resources: None,
         },
-        http.inner(),
+        http,
     )
     .await;
     let seo_audit_json = serde_json::to_string(&seo_audit).ok();
@@ -243,27 +278,35 @@ pub async fn recrawl_page(
     // complete fetched source so recalculation does not silently lose matches.
     let extraction_rules = {
         let pid = project_id.clone();
-        with_repo(&state, move |repo| repo.get_custom_extractions(&pid)).await?
+        with_repo_arc(state, move |repo| repo.get_custom_extractions(&pid)).await?
     };
     let mut extraction_html_truncated = false;
-    let html_body = match crate::crawler::assets::inline_page_assets(&response.html, &url).await {
-        Ok(_inlined) if !extraction_rules.is_empty() => Some(response.html.clone()),
-        Ok(inlined) => Some(inlined),
-        Err(_) if !extraction_rules.is_empty() => Some(response.html.clone()),
-        Err(_) => {
-            let html = &response.html;
-            let max_bytes = 100 * 1024;
-            extraction_html_truncated = html.len() > max_bytes;
-            if extraction_html_truncated {
-                Some(crate::crawler::truncate_bytes(html, max_bytes))
-            } else {
-                Some(html.clone())
+    let max_bytes = 100 * 1024;
+    let html_body = if inline_assets {
+        match crate::crawler::assets::inline_page_assets(&response.html, &url).await {
+            Ok(_inlined) if !extraction_rules.is_empty() => Some(response.html.clone()),
+            Ok(inlined) => Some(inlined),
+            Err(_) if !extraction_rules.is_empty() => Some(response.html.clone()),
+            Err(_) => {
+                extraction_html_truncated = response.html.len() > max_bytes;
+                if extraction_html_truncated {
+                    Some(crate::crawler::truncate_bytes(&response.html, max_bytes))
+                } else {
+                    Some(response.html.clone())
+                }
             }
+        }
+    } else {
+        extraction_html_truncated = extraction_rules.is_empty() && response.html.len() > max_bytes;
+        if extraction_html_truncated {
+            Some(crate::crawler::truncate_bytes(&response.html, max_bytes))
+        } else {
+            Some(response.html.clone())
         }
     };
 
     // Capture screenshot
-    let screenshot_png = {
+    let screenshot_png = if capture_screenshot {
         let url_str = original.url.clone();
         tokio::task::spawn_blocking(move || {
             crate::crawler::screenshot::capture_screenshot(&url_str)
@@ -271,6 +314,8 @@ pub async fn recrawl_page(
         .await
         .map_err(|e| AppError::Crawl(e.to_string()))?
         .ok()
+    } else {
+        None
     };
 
     // Serialize
@@ -307,7 +352,7 @@ pub async fn recrawl_page(
     };
 
     let result = crate::models::CrawlResult {
-        id: page_id.clone(),
+        id: page_id.to_string(),
         config_id,
         project_id,
         url: response.url.to_string(),
@@ -355,10 +400,11 @@ pub async fn recrawl_page(
 
     // Save to DB
     let result_for_save = result.clone();
-    with_repo(&state, move |repo| {
+    let saved_page_id = page_id.to_string();
+    with_repo_arc(state, move |repo| {
         repo.save_result(&result_for_save)?;
         if let Some(ref png) = screenshot_png {
-            repo.save_screenshot(&page_id, png)?;
+            repo.save_screenshot(&saved_page_id, png)?;
         }
         Ok(())
     })
@@ -366,6 +412,203 @@ pub async fn recrawl_page(
 
     info!("Re-crawl complete for: {}", original.url);
     Ok(result)
+}
+
+#[tauri::command]
+pub async fn recrawl_page(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    http: State<'_, reqwest::Client>,
+    page_id: String,
+) -> Result<CrawlResult, AppError> {
+    let state_arc = state.inner().clone();
+    let http_client = http.inner().clone();
+    recrawl_page_internal(&state_arc, &http_client, &page_id, true, true).await
+}
+
+/// Number of failed pages (HTTP >= 400 not blocked, or no status) that the
+/// bulk "recrawl failed" action would process.
+#[tauri::command]
+pub async fn count_failed_pages(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+) -> Result<u32, AppError> {
+    with_repo(&state, move |repo| repo.count_failed_pages(&project_id)).await
+}
+
+/// Starts a background bulk recrawl for a project. `scope` is `"failed"` (all
+/// failed pages of the project) or `"selected"` (uses `page_ids`, filtered to
+/// pages owned by the project). Emits `recrawl-progress` per page and
+/// `recrawl-complete` when done or cancelled. Returns immediately with the
+/// initial progress.
+#[tauri::command]
+pub async fn start_bulk_recrawl(
+    app: AppHandle,
+    state: State<'_, Arc<RwLock<AppState>>>,
+    http: State<'_, reqwest::Client>,
+    project_id: String,
+    scope: String,
+    page_ids: Option<Vec<String>>,
+) -> Result<RecrawlProgress, AppError> {
+    // Guard: only one bulk recrawl per project at a time.
+    {
+        let state_read = state.read().await;
+        let recrawls = state_read.recrawls.read().await;
+        if recrawls.contains_key(&project_id) {
+            return Err(AppError::Crawl(format!(
+                "A recrawl is already running for project: {}",
+                project_id
+            )));
+        }
+    }
+
+    let ids: Vec<String> = if scope == "selected" {
+        let requested = page_ids.unwrap_or_default();
+        let pid = project_id.clone();
+        with_repo_arc(state.inner(), move |repo| {
+            repo.filter_page_ids_in_project(&pid, &requested)
+        })
+        .await?
+    } else {
+        let pid = project_id.clone();
+        with_repo_arc(state.inner(), move |repo| repo.list_failed_page_ids(&pid)).await?
+    };
+
+    let total = ids.len() as u32;
+    let initial = RecrawlProgress::new(&project_id, total);
+    if total == 0 {
+        return Ok(initial);
+    }
+
+    let token = CancellationToken::new();
+    {
+        let state_read = state.read().await;
+        let mut recrawls = state_read.recrawls.write().await;
+        if recrawls.contains_key(&project_id) {
+            return Err(AppError::Crawl(format!(
+                "A recrawl is already running for project: {}",
+                project_id
+            )));
+        }
+        recrawls.insert(
+            project_id.clone(),
+            RecrawlState {
+                cancellation: token.clone(),
+                progress: initial.clone(),
+            },
+        );
+    }
+
+    let app_handle = app.clone();
+    let state_task = state.inner().clone();
+    let http_client = http.inner().clone();
+    let token_task = token.clone();
+    let project_task = project_id.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let work = ids.into_iter().map(|page_id| {
+            let state = state_task.clone();
+            let http = http_client.clone();
+            let token = token_task.clone();
+            async move {
+                if token.is_cancelled() {
+                    return None;
+                }
+                let outcome = recrawl_page_internal(&state, &http, &page_id, false, false).await;
+                if token.is_cancelled() {
+                    return None;
+                }
+                Some(outcome.is_ok())
+            }
+        });
+        let mut stream = futures::stream::iter(work).buffer_unordered(RECRAWL_CONCURRENCY);
+        let mut processed = 0u32;
+        let mut succeeded = 0u32;
+        let mut failed = 0u32;
+        let mut cancelled = false;
+        while let Some(outcome) = stream.next().await {
+            match outcome {
+                Some(true) => {
+                    processed += 1;
+                    succeeded += 1;
+                }
+                Some(false) => {
+                    processed += 1;
+                    failed += 1;
+                }
+                None => {
+                    cancelled = true;
+                    break;
+                }
+            }
+            let progress = RecrawlProgress {
+                project_id: project_task.clone(),
+                processed,
+                total,
+                succeeded,
+                failed,
+                percent: (processed as f32 / total as f32) * 100.0,
+            };
+            {
+                let guard = state_task.read().await;
+                let mut recrawls = guard.recrawls.write().await;
+                if let Some(entry) = recrawls.get_mut(&project_task) {
+                    entry.progress = progress.clone();
+                }
+            }
+            let _ = app_handle.emit("recrawl-progress", &progress);
+        }
+
+        cancelled = cancelled || token_task.is_cancelled();
+        {
+            let guard = state_task.read().await;
+            let mut recrawls = guard.recrawls.write().await;
+            recrawls.remove(&project_task);
+        }
+        let _ = app_handle.emit(
+            "recrawl-complete",
+            serde_json::json!({
+                "project_id": project_task,
+                "cancelled": cancelled,
+                "processed": processed,
+                "succeeded": succeeded,
+                "failed": failed,
+                "total": total,
+            }),
+        );
+    });
+
+    Ok(initial)
+}
+
+/// Progress of a running bulk recrawl for a project, if any.
+#[tauri::command]
+pub async fn get_recrawl_status(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+) -> Result<Option<RecrawlProgress>, AppError> {
+    let state = state.inner().clone();
+    let state_read = state.read().await;
+    let recrawls = state_read.recrawls.read().await;
+    Ok(recrawls.get(&project_id).map(|s| s.progress.clone()))
+}
+
+/// Cancels the running bulk recrawl for a project at the next page boundary.
+#[tauri::command]
+pub async fn stop_recrawl(
+    state: State<'_, Arc<RwLock<AppState>>>,
+    project_id: String,
+) -> Result<(), AppError> {
+    let state = state.inner().clone();
+    let state_read = state.read().await;
+    let recrawls = state_read.recrawls.read().await;
+    if let Some(recrawl) = recrawls.get(&project_id) {
+        recrawl.cancellation.cancel();
+        info!(
+            "Bulk recrawl cancellation signal sent for project: {}",
+            project_id
+        );
+    }
+    Ok(())
 }
 
 #[tauri::command]

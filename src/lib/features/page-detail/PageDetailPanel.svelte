@@ -2,10 +2,12 @@
   import {
     getPageDetail,
     getPagespeedScore,
+    recrawlPage,
     runSeoAudit,
     suggestFix,
     getSettings,
   } from '#lib/api/index.ts';
+  import { toast } from 'svelte-sonner';
   import {
     getCruxRecord,
     cruxRating,
@@ -118,6 +120,7 @@
   let seoAudit = $state<SeoAuditResult | null>(null);
   let seoLoading = $state(false);
   let seoError = $state('');
+  let recrawling = $state(false);
   let extractionRules = $state<CustomExtraction[]>([]);
   let selectedExtractionRule = $state('');
   let extractionRunning = $state(false);
@@ -201,33 +204,51 @@
     }
   });
 
-  async function loadDetail() {
+  async function loadDetail(preserveTab = false) {
     const seq = ++detailSeq;
-    loading = true;
     error = '';
-    activeTab = 'overview';
-    pagespeed = null;
-    pagespeedError = '';
-    crux = null;
-    cruxError = '';
-    seoAudit = null;
-    seoError = '';
+    if (!preserveTab) {
+      loading = true;
+      activeTab = 'overview';
+      pagespeed = null;
+      pagespeedError = '';
+      crux = null;
+      cruxError = '';
+      seoAudit = null;
+      seoError = '';
+    }
     try {
       const result = await getPageDetail(pageId);
       if (seq !== detailSeq) return;
       detail = result.page;
       links = dedupeLinks(result.links);
-      extractionRules = await getCustomExtractions(detail.project_id);
-      selectedExtractionRule = extractionRules[0]?.id ?? '';
-      extractionPreview = [];
-      extractionError = '';
-      draftExtraction = extractionRules.length === 0;
+      if (!preserveTab) {
+        extractionRules = await getCustomExtractions(detail.project_id);
+        selectedExtractionRule = extractionRules[0]?.id ?? '';
+        extractionPreview = [];
+        extractionError = '';
+        draftExtraction = extractionRules.length === 0;
+      }
       pagespeed = parsePagespeed(detail?.pagespeed_json);
       if (detail?.seo_audit_json) seoAudit = parseSeoAudit(detail.seo_audit_json);
     } catch (e) {
       if (seq === detailSeq) error = String(e);
     } finally {
       if (seq === detailSeq) loading = false;
+    }
+  }
+
+  async function recrawlCurrent() {
+    if (!pageId || recrawling) return;
+    recrawling = true;
+    try {
+      await recrawlPage(pageId);
+      await loadDetail(true);
+      toast.success(m['recrawl.page_done']());
+    } catch (e) {
+      toast.error(`${m['recrawl.page_failed']()}: ${String(e)}`);
+    } finally {
+      recrawling = false;
     }
   }
 
@@ -642,6 +663,18 @@
               {detail.size_bytes ? `${(detail.size_bytes / 1024).toFixed(1)} KB` : ''}
             </span>
             <span class="header-meta">{detail.load_time_ms ? `${detail.load_time_ms}ms` : ''}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              class="gap-1.5"
+              onclick={recrawlCurrent}
+              disabled={recrawling}
+              aria-label={m['recrawl.page']()}
+              title={m['recrawl.page_hint']()}
+            >
+              <RotateCw class={cn('size-3.5', recrawling && 'animate-spin')} />
+              <span class="recrawl-label">{m['recrawl.page']()}</span>
+            </Button>
           {/if}
           <Button
             variant="ghost"
@@ -2562,6 +2595,10 @@
     }
 
     .header-meta {
+      display: none;
+    }
+
+    .recrawl-label {
       display: none;
     }
 

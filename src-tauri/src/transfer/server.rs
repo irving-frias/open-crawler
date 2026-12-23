@@ -388,6 +388,7 @@ mod tests {
             crawls: Arc::new(RwLock::new(HashMap::new())),
             seo_audits: Arc::new(RwLock::new(HashMap::new())),
             extractions: Arc::new(RwLock::new(HashMap::new())),
+            recrawls: Arc::new(RwLock::new(HashMap::new())),
             results_cache: Arc::new(StdMutex::new(cache)),
             transfer_server: StdMutex::new(None),
         }

@@ -644,6 +644,24 @@ export interface SeoAuditProgress {
   percent: number;
 }
 
+export interface RecrawlProgress {
+  project_id: string;
+  processed: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  percent: number;
+}
+
+export interface RecrawlComplete {
+  project_id: string;
+  cancelled: boolean;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  total: number;
+}
+
 export interface FixSuggestion {
   suggestion: string;
   corrected_html?: string | null;

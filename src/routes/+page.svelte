@@ -467,6 +467,7 @@
           onFilterChange={app.handleFilterChange}
           onFilterIssueType={(t) => navigation.filterByIssueType(t)}
           onClearFilter={() => navigation.clearIssueFilter()}
+          onRecrawlDone={() => app.loadResults(app.currentPage)}
         />
       {/if}
     {/if}

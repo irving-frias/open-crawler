@@ -1,7 +1,17 @@
 <script lang="ts">
   import { m } from '#lib/paraglide/messages.js';
-  import { X } from '@lucide/svelte';
+  import { RefreshCw, Square, X } from '@lucide/svelte';
+  import { listen } from '@tauri-apps/api/event';
+  import { toast } from 'svelte-sonner';
+  import {
+    countFailedPages,
+    getRecrawlStatus,
+    startBulkRecrawl,
+    stopRecrawl,
+  } from '#lib/api/results.ts';
+  import type { RecrawlComplete, RecrawlProgress } from '#lib/api/types.ts';
   import { Button } from '#lib/components/ui/button/index.js';
+  import { cn } from '#lib/utils.js';
   import { Label } from '#lib/components/ui/label/index.js';
   import { Badge } from '#lib/components/ui/badge/index.js';
   import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -36,6 +46,7 @@
     onFilterChange,
     onFilterIssueType,
     onClearFilter,
+    onRecrawlDone,
   }: {
     activeTab: TabValue;
     results: ResultsState;
@@ -56,7 +67,136 @@
     onFilterChange: (filters: FilterState) => void;
     onFilterIssueType: (issueType: string | null) => void;
     onClearFilter: () => void;
+    onRecrawlDone?: () => void;
   } = $props();
+
+  let selectedIds = $state<string[]>([]);
+  let failedCount = $state(0);
+  let recrawl = $state<RecrawlProgress | null>(null);
+  let recrawlStarting = $state(false);
+  let recrawlStopping = $state(false);
+  let failedSeq = 0;
+  let statusSeq = 0;
+
+  async function refreshFailedCount(pid = selectedProjectId) {
+    if (!pid) {
+      failedCount = 0;
+      return;
+    }
+    const seq = ++failedSeq;
+    try {
+      const count = await countFailedPages(pid);
+      if (seq === failedSeq && pid === selectedProjectId) failedCount = count;
+    } catch {
+      // The button simply stays hidden; the results table still works.
+    }
+  }
+
+  $effect(() => {
+    const pid = selectedProjectId;
+    selectedIds = [];
+    recrawl = null;
+    recrawlStopping = false;
+    failedCount = 0;
+    if (!pid) return;
+    const seq = ++statusSeq;
+    getRecrawlStatus(pid)
+      .then((progress) => {
+        if (seq === statusSeq && pid === selectedProjectId) recrawl = progress;
+      })
+      .catch(() => {
+        // No running recrawl reported.
+      });
+    refreshFailedCount(pid);
+  });
+
+  $effect(() => {
+    let disposed = false;
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenComplete: (() => void) | undefined;
+    Promise.all([
+      listen<RecrawlProgress>('recrawl-progress', (event) => {
+        if (event.payload.project_id === selectedProjectId) recrawl = event.payload;
+      }),
+      listen<RecrawlComplete>('recrawl-complete', (event) => {
+        if (event.payload.project_id !== selectedProjectId) return;
+        recrawl = null;
+        recrawlStopping = false;
+        if (event.payload.cancelled) {
+          toast.warning(
+            m['recrawl.cancelled']({
+              processed: event.payload.processed.toLocaleString(),
+              total: event.payload.total.toLocaleString(),
+            })
+          );
+        } else {
+          toast.success(
+            m['recrawl.done']({
+              succeeded: event.payload.succeeded.toLocaleString(),
+              failed: event.payload.failed.toLocaleString(),
+            })
+          );
+        }
+        selectedIds = [];
+        refreshFailedCount();
+        onRecrawlDone?.();
+      }),
+    ])
+      .then(([progress, complete]) => {
+        if (disposed) {
+          progress();
+          complete();
+        } else {
+          unlistenProgress = progress;
+          unlistenComplete = complete;
+        }
+      })
+      .catch(() => {
+        // Event bridge unavailable (non-Tauri test/runtime): the bulk actions
+        // still report their initial progress state.
+      });
+    return () => {
+      disposed = true;
+      unlistenProgress?.();
+      unlistenComplete?.();
+    };
+  });
+
+  async function startBulkRecrawlScope(scope: 'failed' | 'selected') {
+    if (!selectedProjectId || recrawlStarting || recrawl) return;
+    recrawlStarting = true;
+    try {
+      const initial = await startBulkRecrawl(
+        selectedProjectId,
+        scope,
+        scope === 'selected' ? selectedIds : null
+      );
+      if (initial.total === 0) {
+        toast.info(m['recrawl.nothing']());
+        return;
+      }
+      // An event may have arrived before the command resolved; keep the most
+      // advanced snapshot (cast because TS narrowed `recrawl` before the await
+      // and cannot see the event handler mutating it).
+      const current = recrawl as RecrawlProgress | null;
+      if (!current || initial.processed > current.processed) recrawl = initial;
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      recrawlStarting = false;
+    }
+  }
+
+  async function stopBulkRecrawl() {
+    if (!selectedProjectId || !recrawl || recrawlStopping) return;
+    recrawlStopping = true;
+    try {
+      await stopRecrawl(selectedProjectId);
+    } catch (e) {
+      toast.error(String(e));
+      recrawlStopping = false;
+    }
+  }
 
   // Record tab switches made from the tab UI in the navigation history
   // (T17 §4.2); programmatic switches already record themselves.
@@ -121,22 +261,79 @@
           </Select.Content>
         </Select.Root>
       </div>
-      {#if filters.issueType}
-        <Badge variant="secondary" class="gap-1.5 px-3 py-1">
-          {m['results.filtered_by']({ type: translateIssueName(filters.issueType) })}
+      <div class="toolbar-actions">
+        {#if filters.issueType}
+          <Badge variant="secondary" class="gap-1.5 px-3 py-1">
+            {m['results.filtered_by']({ type: translateIssueName(filters.issueType) })}
+            <Button
+              variant="ghost"
+              size="xs"
+              class="btn-clear-filter size-5"
+              onclick={onClearFilter}
+              aria-label={m['results.clear_filter']()}
+              title={m['results.clear_filter']()}
+            >
+              <X class="size-3" />
+            </Button>
+          </Badge>
+        {/if}
+        {#if failedCount > 0}
           <Button
-            variant="ghost"
-            size="xs"
-            class="btn-clear-filter size-5"
-            onclick={onClearFilter}
-            aria-label={m['results.clear_filter']()}
-            title={m['results.clear_filter']()}
+            variant="outline"
+            size="sm"
+            class="gap-1.5"
+            onclick={() => startBulkRecrawlScope('failed')}
+            disabled={recrawl !== null || recrawlStarting}
+            title={m['recrawl.failed_hint']()}
           >
-            <X class="size-3" />
+            <RefreshCw class={cn('size-3.5', recrawlStarting && 'animate-spin')} />
+            {m['recrawl.failed']({ count: failedCount.toLocaleString() })}
           </Button>
-        </Badge>
-      {/if}
+        {/if}
+        {#if selectedIds.length > 0}
+          <Button
+            variant="outline"
+            size="sm"
+            class="gap-1.5"
+            onclick={() => startBulkRecrawlScope('selected')}
+            disabled={recrawl !== null || recrawlStarting}
+          >
+            <RefreshCw class="size-3.5" />
+            {m['recrawl.selected']({ count: selectedIds.length.toLocaleString() })}
+          </Button>
+        {/if}
+      </div>
     </div>
+
+    {#if recrawl}
+      <div class="recrawl-banner" role="status" aria-live="polite">
+        <div class="recrawl-info">
+          <RefreshCw class="size-4 animate-spin" />
+          <span>
+            {m['recrawl.progress']({
+              processed: recrawl.processed.toLocaleString(),
+              total: recrawl.total.toLocaleString(),
+            })}
+          </span>
+        </div>
+        <div class="recrawl-track" aria-hidden="true">
+          <div
+            class="recrawl-fill"
+            style={`width: ${Math.min(100, Math.max(0, Math.round(recrawl.percent)))}%`}
+          ></div>
+        </div>
+        <Button
+          variant="outline"
+          size="xs"
+          class="gap-1.5"
+          onclick={stopBulkRecrawl}
+          disabled={recrawlStopping}
+        >
+          <Square class="size-3" />
+          {m['recrawl.stop']()}
+        </Button>
+      </div>
+    {/if}
 
     <FilterBar
       items={results.items}
@@ -156,6 +353,7 @@
     {:else}
       <ResultsTable
         bind:expandedUrl={expandedIssueUrl}
+        bind:selectedIds
         items={results.items}
         onDetail={onOpenDetail}
         searchQuery={debouncedSearch}
@@ -270,6 +468,50 @@
     gap: 8px;
     font-size: 0.9rem;
     color: var(--text-secondary);
+  }
+
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .recrawl-banner {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--accent);
+    background: var(--accent-subtle);
+    font-size: 0.85rem;
+    color: var(--text);
+  }
+
+  .recrawl-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .recrawl-track {
+    flex: 1 1 120px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    overflow: hidden;
+  }
+
+  .recrawl-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width var(--transition-base);
   }
 
   .results-skeleton {
