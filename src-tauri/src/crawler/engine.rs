@@ -241,23 +241,20 @@ impl CrawlEngine {
         self.allowed_origins.contains(&origin)
     }
 
-    #[allow(dead_code)]
-    fn matches_patterns(url: &str, config: &CrawlConfig) -> bool {
-        if config.include_patterns.is_empty() && config.exclude_patterns.is_empty() {
+    fn patterns_allow(url: &str, include_patterns: &[String], exclude_patterns: &[String]) -> bool {
+        if include_patterns.is_empty() && exclude_patterns.is_empty() {
             return true;
         }
-        if !config.include_patterns.is_empty() {
-            let matches_include = config
-                .include_patterns
+        if !include_patterns.is_empty() {
+            let matches_include = include_patterns
                 .iter()
                 .any(|pattern| glob::Pattern::new(pattern).is_ok_and(|p| p.matches(url)));
             if !matches_include {
                 return false;
             }
         }
-        if !config.exclude_patterns.is_empty() {
-            let matches_exclude = config
-                .exclude_patterns
+        if !exclude_patterns.is_empty() {
+            let matches_exclude = exclude_patterns
                 .iter()
                 .any(|pattern| glob::Pattern::new(pattern).is_ok_and(|p| p.matches(url)));
             if matches_exclude {
@@ -265,6 +262,31 @@ impl CrawlEngine {
             }
         }
         true
+    }
+
+    /// Sitemap entries are untrusted remote data: apply the same scope rules
+    /// as discovered links (http/https only, same-origin when configured, and
+    /// include/exclude patterns) before they enter the crawl frontier.
+    fn sitemap_url_allowed(
+        url: &str,
+        allowed_origins: &[String],
+        same_origin_only: bool,
+        include_patterns: &[String],
+        exclude_patterns: &[String],
+    ) -> bool {
+        let Ok(parsed) = Url::parse(url) else {
+            return false;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return false;
+        }
+        if same_origin_only {
+            let origin = format!("{}://{}", parsed.scheme(), parsed.host_str().unwrap_or(""));
+            if !allowed_origins.contains(&origin) {
+                return false;
+            }
+        }
+        Self::patterns_allow(url, include_patterns, exclude_patterns)
     }
 
     fn url_visited(&self, url: &str) -> bool {
@@ -460,6 +482,15 @@ impl CrawlEngine {
                     result.sitemaps_checked.len()
                 );
                 for url in sitemap_urls {
+                    if !Self::sitemap_url_allowed(
+                        &url,
+                        &self.allowed_origins,
+                        config.same_origin_only,
+                        &config.include_patterns,
+                        &config.exclude_patterns,
+                    ) {
+                        continue;
+                    }
                     if !self.url_visited(&url) {
                         self.mark_visited(url.clone());
                         if let Some(ref mut frontier) = self.frontier {
@@ -1431,6 +1462,81 @@ mod tests {
         });
 
         origin
+    }
+
+    #[test]
+    fn sitemap_url_filtering_applies_same_origin_and_patterns() {
+        let allowed = vec!["https://example.com".to_string()];
+        let none: Vec<String> = Vec::new();
+        let includes = vec!["https://example.com/blog/*".to_string()];
+        let excludes = vec!["*/private*".to_string()];
+
+        // http(s) + same-origin.
+        assert!(CrawlEngine::sitemap_url_allowed(
+            "https://example.com/a",
+            &allowed,
+            true,
+            &none,
+            &none
+        ));
+        assert!(!CrawlEngine::sitemap_url_allowed(
+            "https://other.example/a",
+            &allowed,
+            true,
+            &none,
+            &none
+        ));
+        // Across origins only when same_origin_only is off; non-http is always rejected.
+        assert!(CrawlEngine::sitemap_url_allowed(
+            "https://other.example/a",
+            &allowed,
+            false,
+            &none,
+            &none
+        ));
+        assert!(!CrawlEngine::sitemap_url_allowed(
+            "ftp://example.com/a",
+            &allowed,
+            false,
+            &none,
+            &none
+        ));
+        assert!(!CrawlEngine::sitemap_url_allowed(
+            "javascript:alert(1)",
+            &allowed,
+            false,
+            &none,
+            &none
+        ));
+        assert!(!CrawlEngine::sitemap_url_allowed(
+            "not a url",
+            &allowed,
+            false,
+            &none,
+            &none
+        ));
+        // Include/exclude patterns apply to sitemap URLs too.
+        assert!(CrawlEngine::sitemap_url_allowed(
+            "https://example.com/blog/post-1",
+            &allowed,
+            true,
+            &includes,
+            &none
+        ));
+        assert!(!CrawlEngine::sitemap_url_allowed(
+            "https://example.com/about",
+            &allowed,
+            true,
+            &includes,
+            &none
+        ));
+        assert!(!CrawlEngine::sitemap_url_allowed(
+            "https://example.com/blog/private",
+            &allowed,
+            true,
+            &none,
+            &excludes
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

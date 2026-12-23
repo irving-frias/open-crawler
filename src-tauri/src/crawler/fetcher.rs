@@ -74,10 +74,19 @@ pub fn is_cloudflare_challenge(status: u16, headers: &HashMap<String, String>, h
         .any(|m| body.contains(m))
 }
 
+/// True when two URLs share scheme, host and effective port. Credentials
+/// (custom headers, cookies, Basic Auth) must not leak to a different origin.
+pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
+    a.origin() == b.origin()
+}
+
 /// Sends a GET following HTTP redirects manually (the shared client uses
 /// `Policy::none`) so the hop-by-hop chain can be captured. Returns the final
-/// response and every redirect hop. Headers, cookies and Basic Auth are
-/// re-applied to each hop.
+/// response and every redirect hop.
+///
+/// Custom headers, cookies and Basic Auth are only attached while the request
+/// stays on the original origin: once a redirect leaves it, those secrets are
+/// dropped for the rest of the chain (they never reach the third-party host).
 pub(crate) async fn send_with_redirects(
     client: &reqwest::Client,
     url: &Url,
@@ -85,17 +94,26 @@ pub(crate) async fn send_with_redirects(
     cookies: &[String],
     site_auth: &Option<SiteAuth>,
 ) -> Result<(reqwest::Response, Vec<RedirectHop>), AppError> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(AppError::Crawl(format!(
+            "Unsupported URL scheme: {}",
+            url.scheme()
+        )));
+    }
     let mut current = url.clone();
     let mut chain: Vec<RedirectHop> = Vec::new();
+    let mut send_credentials = true;
     loop {
         let mut request = client.get(current.as_str());
-        for (key, value) in custom_headers {
-            request = request.header(key.as_str(), value.as_str());
+        if send_credentials {
+            for (key, value) in custom_headers {
+                request = request.header(key.as_str(), value.as_str());
+            }
+            if let Some(cookie) = cookie_header_value(cookies) {
+                request = request.header(reqwest::header::COOKIE, cookie);
+            }
+            request = apply_basic_auth(request, site_auth);
         }
-        if let Some(cookie) = cookie_header_value(cookies) {
-            request = request.header(reqwest::header::COOKIE, cookie);
-        }
-        request = apply_basic_auth(request, site_auth);
         let response = request.send().await?;
 
         if chain.len() < MAX_REDIRECTS && response.status().is_redirection() {
@@ -105,6 +123,14 @@ pub(crate) async fn send_with_redirects(
                 .and_then(|v| v.to_str().ok());
             if let Some(location) = location {
                 if let Ok(next) = current.join(location) {
+                    // Never follow a redirect to a non-HTTP scheme (file://,
+                    // data:, javascript:...). Return the 3xx response as-is.
+                    if !matches!(next.scheme(), "http" | "https") {
+                        return Ok((response, chain));
+                    }
+                    if !same_origin(url, &next) {
+                        send_credentials = false;
+                    }
                     chain.push(RedirectHop {
                         from_url: current.to_string(),
                         to_url: next.to_string(),
@@ -291,30 +317,31 @@ impl ChromiumFetcher {
     /// `--virtual-time-budget` fast-forwards virtual time so scripts and
     /// delayed rendering settle without waiting wall-clock time.
     async fn render_dom(&self, url: &Url) -> Result<String, AppError> {
-        let output = tokio::time::timeout(
-            Duration::from_millis(self.timeout_ms),
-            tokio::process::Command::new(&self.chrome_path)
-                .args([
-                    "--headless",
-                    "--disable-gpu",
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--disable-software-rasterizer",
-                    "--hide-scrollbars",
-                    "--dump-dom",
-                    &format!("--virtual-time-budget={}", self.virtual_time_budget_ms),
-                    url.as_str(),
-                ])
-                .output(),
-        )
-        .await
-        .map_err(|_| {
-            AppError::Crawl(format!(
-                "Timed out rendering {} ({}ms)",
-                url, self.timeout_ms
-            ))
-        })?
-        .map_err(|e| AppError::Crawl(format!("Failed to run Chrome: {}", e)))?;
+        let mut command = tokio::process::Command::new(&self.chrome_path);
+        // Make sure a timed-out render cannot leave an orphaned Chrome behind.
+        command.kill_on_drop(true);
+        command.args([
+            "--headless",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--disable-software-rasterizer",
+            "--hide-scrollbars",
+            "--dump-dom",
+            &format!("--virtual-time-budget={}", self.virtual_time_budget_ms),
+            url.as_str(),
+        ]);
+        if let Some(arg) = crate::crawler::screenshot::chrome_no_sandbox_arg() {
+            command.arg(arg);
+        }
+        let output = tokio::time::timeout(Duration::from_millis(self.timeout_ms), command.output())
+            .await
+            .map_err(|_| {
+                AppError::Crawl(format!(
+                    "Timed out rendering {} ({}ms)",
+                    url, self.timeout_ms
+                ))
+            })?
+            .map_err(|e| AppError::Crawl(format!("Failed to run Chrome: {}", e)))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -360,6 +387,7 @@ impl HtmlFetcher for ChromiumFetcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -463,5 +491,148 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status, 404);
+    }
+
+    type CapturedRequests = Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Minimal HTTP server that records the raw request head of each hit and
+    /// answers from `handler` with `(status_line, location, body)`.
+    async fn spawn_redirect_server(
+        handler: impl Fn(&str) -> (&'static str, Option<String>, &'static str) + Send + Sync + 'static,
+    ) -> (String, CapturedRequests) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured: CapturedRequests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured_loop = captured.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = match listener.accept().await {
+                    Ok(s) => s,
+                    Err(_) => break,
+                };
+                let mut buf = [0u8; 8192];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = raw
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+                captured_loop.lock().unwrap().push(raw);
+                let (status, location, body) = handler(&path);
+                let mut resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                if let Some(location) = location {
+                    resp.push_str(&format!("Location: {location}\r\n"));
+                }
+                resp.push_str("\r\n");
+                resp.push_str(body);
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (format!("http://{addr}"), captured)
+    }
+
+    fn has_secret_headers(raw: &str) -> bool {
+        let lower = raw.to_lowercase();
+        lower.contains("cookie: session=secret")
+            || lower.contains("authorization: basic")
+            || lower.contains("x-secret: 1")
+    }
+
+    #[tokio::test]
+    async fn cross_origin_redirect_drops_credentials() {
+        let (origin_b, captured_b) =
+            spawn_redirect_server(|_| ("200 OK", None, "<html>landed</html>")).await;
+        let target_b = format!("{origin_b}/landing");
+        let (origin_a, captured_a) = spawn_redirect_server(move |path| match path {
+            "/start" => ("302 Found", Some(target_b.clone()), ""),
+            _ => ("404 Not Found", None, "nope"),
+        })
+        .await;
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let start_url = Url::parse(&format!("{origin_a}/start")).unwrap();
+        let custom_headers = vec![("X-Secret".to_string(), "1".to_string())];
+        let cookies = vec!["session=secret".to_string()];
+        let site_auth = Some(SiteAuth {
+            username: "user".to_string(),
+            password: "pass".to_string(),
+        });
+
+        let (response, chain) =
+            send_with_redirects(&client, &start_url, &custom_headers, &cookies, &site_auth)
+                .await
+                .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain[0].from_url, start_url.to_string());
+        assert_eq!(chain[0].to_url, format!("{origin_b}/landing"));
+
+        let req_a = captured_a.lock().unwrap();
+        assert_eq!(req_a.len(), 1);
+        assert!(
+            has_secret_headers(&req_a[0]),
+            "first hop must carry the configured credentials: {}",
+            req_a[0]
+        );
+        let req_b = captured_b.lock().unwrap();
+        assert_eq!(req_b.len(), 1);
+        assert!(
+            !has_secret_headers(&req_b[0]),
+            "cross-origin redirect must not leak credentials: {}",
+            req_b[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn same_origin_redirect_keeps_credentials_and_non_http_redirect_is_not_followed() {
+        let (origin_a, captured_a) = spawn_redirect_server(|path| match path {
+            "/same-start" => ("302 Found", Some("/same-final".to_string()), ""),
+            "/same-final" => ("200 OK", None, "<html>final</html>"),
+            "/file" => ("302 Found", Some("file:///etc/passwd".to_string()), ""),
+            _ => ("404 Not Found", None, "nope"),
+        })
+        .await;
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let custom_headers = vec![("X-Secret".to_string(), "1".to_string())];
+        let cookies = vec!["session=secret".to_string()];
+        let site_auth = Some(SiteAuth {
+            username: "user".to_string(),
+            password: "pass".to_string(),
+        });
+
+        let start_url = Url::parse(&format!("{origin_a}/same-start")).unwrap();
+        let (response, chain) =
+            send_with_redirects(&client, &start_url, &custom_headers, &cookies, &site_auth)
+                .await
+                .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(chain.len(), 1);
+        {
+            let reqs = captured_a.lock().unwrap();
+            assert_eq!(reqs.len(), 2);
+            assert!(has_secret_headers(&reqs[1]));
+        }
+
+        // A redirect to a non-http scheme is returned untouched, not followed.
+        let file_url = Url::parse(&format!("{origin_a}/file")).unwrap();
+        let (response, chain) =
+            send_with_redirects(&client, &file_url, &custom_headers, &cookies, &site_auth)
+                .await
+                .unwrap();
+        assert_eq!(response.status().as_u16(), 302);
+        assert!(chain.is_empty());
     }
 }

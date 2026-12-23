@@ -129,9 +129,10 @@ pub async fn get_favicon(
     http: State<'_, reqwest::Client>,
     url: String,
 ) -> Result<Option<String>, AppError> {
-    let page_url = match Url::parse(&url) {
-        Ok(u) if matches!(u.scheme(), "http" | "https") => u,
-        _ => return Ok(None),
+    // The page URL comes from user input (seed field): only fetch public
+    // http(s) targets so this auxiliary command cannot probe internal hosts.
+    let Ok(page_url) = crate::net_guard::validate_public_http_url(&url).await else {
+        return Ok(None);
     };
 
     let fetcher = HttpFetcher::new(

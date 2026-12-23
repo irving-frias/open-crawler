@@ -58,15 +58,28 @@ fn keyring_delete(key: &str) -> Result<(), AppError> {
 pub fn get(repo: &CrawlRepo, key: &str) -> Result<Option<String>, AppError> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        let read_plaintext = |reason: Option<&str>| -> Result<Option<String>, AppError> {
+            let value = repo.get_setting(key)?.filter(|v| !v.is_empty());
+            if let Some(reason) = reason {
+                tracing::warn!("Keyring unavailable for '{key}': {reason}");
+            }
+            if value.is_some() {
+                tracing::warn!(
+                    "Secret '{key}' read from plaintext settings fallback; \
+                     re-save it to migrate to the OS keychain"
+                );
+            }
+            Ok(value)
+        };
         match keyring_get(key) {
-            Ok(Some(_)) => keyring_get(key),
-            Ok(None) => repo.get_setting(key),
-            Err(_) => repo.get_setting(key),
+            Ok(Some(value)) => Ok(Some(value)),
+            Ok(None) => read_plaintext(None),
+            Err(e) => read_plaintext(Some(&e.to_string())),
         }
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        repo.get_setting(key)
+        Ok(repo.get_setting(key)?.filter(|v| !v.is_empty()))
     }
 }
 
@@ -84,7 +97,12 @@ pub fn set(repo: &CrawlRepo, key: &str, value: &str) -> Result<(), AppError> {
                 let _ = repo.set_setting(key, "");
                 Ok(())
             }
-            Err(_) => repo.set_setting(key, value),
+            Err(e) => {
+                tracing::warn!(
+                    "Keyring write failed for '{key}': {e}; storing the secret in the settings table instead"
+                );
+                repo.set_setting(key, value)
+            }
         }
     }
     #[cfg(any(target_os = "android", target_os = "ios"))]

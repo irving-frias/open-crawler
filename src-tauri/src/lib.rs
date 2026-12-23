@@ -6,6 +6,7 @@ pub mod error;
 pub mod features;
 pub mod models;
 pub mod nesting_table;
+pub mod net_guard;
 pub mod pagespeed;
 pub mod secrets;
 pub mod seo;
