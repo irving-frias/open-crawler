@@ -557,6 +557,69 @@ impl<'a> CrawlRepo<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
+
+    /// Ids of pages that failed in the last crawl: HTTP >= 400 (excluding
+    /// anti-bot blocked pages) or no status at all (timeouts/connection
+    /// errors). Drives the bulk "recrawl failed pages" action.
+    pub fn list_failed_page_ids(&self, project_id: &str) -> Result<Vec<String>, AppError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM crawled_pages
+             WHERE project_id = ?1
+               AND (status_code IS NULL OR (status_code >= 400 AND COALESCE(blocked, 0) = 0))
+             ORDER BY url ASC, crawl_timestamp DESC",
+        )?;
+        let ids = stmt
+            .query_map(params![project_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Count of pages returned by [`Self::list_failed_page_ids`], without
+    /// materializing the ids.
+    pub fn count_failed_pages(&self, project_id: &str) -> Result<u32, AppError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM crawled_pages
+             WHERE project_id = ?1
+               AND (status_code IS NULL OR (status_code >= 400 AND COALESCE(blocked, 0) = 0))",
+            params![project_id],
+            |row| row.get(0),
+        )?;
+        Ok(n as u32)
+    }
+
+    /// Keeps only the requested page ids that belong to `project_id`,
+    /// preserving the caller's order and dropping duplicates.
+    pub fn filter_page_ids_in_project(
+        &self,
+        project_id: &str,
+        ids: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        let mut seen = std::collections::HashSet::new();
+        let unique: Vec<String> = ids
+            .iter()
+            .filter(|id| seen.insert((*id).clone()))
+            .cloned()
+            .collect();
+        if unique.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; unique.len()].join(", ");
+        let sql =
+            format!("SELECT id FROM crawled_pages WHERE project_id = ? AND id IN ({placeholders})");
+        let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(unique.len() + 1);
+        values.push(rusqlite::types::Value::Text(project_id.to_string()));
+        values.extend(unique.iter().cloned().map(rusqlite::types::Value::Text));
+        let mut stmt = self.conn.prepare(&sql)?;
+        let existing: std::collections::HashSet<String> = stmt
+            .query_map(rusqlite::params_from_iter(values.iter()), |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(unique
+            .into_iter()
+            .filter(|id| existing.contains(id))
+            .collect())
+    }
 }
 
 /// A crawled page as stored in the database, with the fields the SEO audit
@@ -573,4 +636,87 @@ pub struct StoredPageForAudit {
     pub pagespeed_score: Option<f64>,
     pub html_body: Option<String>,
     pub response_headers_json: Option<String>,
+}
+
+#[cfg(test)]
+mod recrawl_tests {
+    use super::*;
+    use crate::db::schema::run_migrations;
+    use rusqlite::{params, Connection};
+
+    fn test_repo() -> CrawlRepo<'static> {
+        let conn = Box::leak(Box::new(Connection::open_in_memory().unwrap()));
+        run_migrations(conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES
+                ('p1', 'P1', datetime('now'), datetime('now')),
+                ('p2', 'P2', datetime('now'), datetime('now'));
+             INSERT INTO crawl_config (id, project_id, seed_urls, created_at) VALUES
+                ('cfg1', 'p1', '[]', datetime('now')),
+                ('cfg2', 'p2', '[]', datetime('now'));",
+        )
+        .unwrap();
+        CrawlRepo::new(conn, None)
+    }
+
+    fn page(
+        repo: &CrawlRepo<'_>,
+        id: &str,
+        project_id: &str,
+        config_id: &str,
+        url: &str,
+        status: Option<i64>,
+        blocked: i64,
+    ) {
+        repo.conn
+            .execute(
+                "INSERT INTO crawled_pages
+                    (id, config_id, project_id, url, status_code, blocked, crawl_timestamp)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-01-01T00:00:00Z')",
+                params![id, config_id, project_id, url, status, blocked],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn failed_pages_exclude_blocked_and_ok() {
+        let repo = test_repo();
+        page(&repo, "a", "p1", "cfg1", "https://x.com/a", Some(404), 0);
+        page(&repo, "b", "p1", "cfg1", "https://x.com/b", None, 0);
+        page(&repo, "c", "p1", "cfg1", "https://x.com/c", Some(503), 1);
+        page(&repo, "d", "p1", "cfg1", "https://x.com/d", Some(200), 0);
+        page(&repo, "e", "p2", "cfg2", "https://y.com/e", Some(500), 0);
+
+        assert_eq!(repo.count_failed_pages("p1").unwrap(), 2);
+        assert_eq!(
+            repo.list_failed_page_ids("p1").unwrap(),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        assert_eq!(repo.count_failed_pages("p2").unwrap(), 1);
+        assert!(repo.list_failed_page_ids("missing").unwrap().is_empty());
+    }
+
+    #[test]
+    fn selected_ids_are_filtered_by_project_and_deduped() {
+        let repo = test_repo();
+        page(&repo, "a", "p1", "cfg1", "https://x.com/a", Some(404), 0);
+        page(&repo, "b", "p1", "cfg1", "https://x.com/b", Some(200), 0);
+        page(&repo, "e", "p2", "cfg2", "https://y.com/e", Some(500), 0);
+
+        let requested = vec![
+            "b".to_string(),
+            "e".to_string(),
+            "a".to_string(),
+            "b".to_string(),
+            "missing".to_string(),
+        ];
+        assert_eq!(
+            repo.filter_page_ids_in_project("p1", &requested).unwrap(),
+            vec!["b".to_string(), "a".to_string()]
+        );
+        assert!(repo
+            .filter_page_ids_in_project("p1", &[])
+            .unwrap()
+            .is_empty());
+    }
 }

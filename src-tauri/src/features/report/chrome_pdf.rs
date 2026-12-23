@@ -54,19 +54,22 @@ pub fn render_pdf_via_chrome(html: &str) -> Result<Vec<u8>, AppError> {
         .ok_or_else(|| AppError::Crawl("Temp PDF path is not UTF-8".to_string()))?
         .to_string();
 
-    let output = Command::new(&chrome)
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--timeout=30000",
-            "--virtual-time-budget=10000",
-            &format!("--print-to-pdf={pdf_path}"),
-            "--export-tagged-pdf",
-            "--generate-pdf-document-outline",
-            "--no-pdf-header-footer",
-            &format!("file://{html_path}"),
-        ])
+    let mut command = Command::new(&chrome);
+    command.args([
+        "--headless",
+        "--disable-gpu",
+        "--timeout=30000",
+        "--virtual-time-budget=10000",
+        &format!("--print-to-pdf={pdf_path}"),
+        "--export-tagged-pdf",
+        "--generate-pdf-document-outline",
+        "--no-pdf-header-footer",
+        &format!("file://{html_path}"),
+    ]);
+    if let Some(flag) = crate::crawler::screenshot::chrome_no_sandbox_arg() {
+        command.arg(flag);
+    }
+    let output = command
         .output()
         .map_err(|e| AppError::Crawl(format!("Failed to run Chrome: {e}")))?;
 

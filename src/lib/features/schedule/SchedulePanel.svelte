@@ -1,5 +1,6 @@
 <script lang="ts">
   import { toast } from 'svelte-sonner';
+  import { listen } from '@tauri-apps/api/event';
   import { CalendarClock, Plus, Pencil, Trash2, RefreshCw, Save, X } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { cn } from '#lib/utils.js';
@@ -238,6 +239,31 @@
       alertSettings = null;
     }
   });
+
+  // Refresh the job list whenever a scheduled job fires in the background
+  // (periodic tick or startup catch-up) so `next_run`/`last_run` stay current.
+  $effect(() => {
+    const pid = projectId;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen<{ job_id: string; project_id: string; catch_up?: boolean }>(
+      'scheduled-job-ran',
+      (event) => {
+        if (event.payload.project_id === pid) loadJobs();
+      }
+    )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // Event bridge unavailable: manual refresh still works.
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
 </script>
 
 <div class="schedule">
@@ -261,6 +287,7 @@
       <RefreshCw class={cn('size-3.5', loading && 'animate-spin')} />
     </Button>
   </div>
+  <p class="schedule-hint">{m['schedule.background_hint']()}</p>
 
   <Card>
     <CardContent>
@@ -467,6 +494,13 @@
     align-items: center;
     justify-content: space-between;
     padding: 4px 8px 0;
+  }
+
+  .schedule-hint {
+    margin: 0;
+    padding: 0 8px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
   }
 
   .create-form {

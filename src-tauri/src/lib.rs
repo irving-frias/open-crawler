@@ -6,6 +6,7 @@ pub mod error;
 pub mod features;
 pub mod models;
 pub mod nesting_table;
+pub mod net_guard;
 pub mod pagespeed;
 pub mod secrets;
 pub mod seo;
@@ -54,6 +55,13 @@ pub struct ExtractionState {
     pub progress: crate::features::extraction::commands::ExtractionProgress,
 }
 
+/// Tracks a running bulk recrawl (failed or selected pages) per project so it
+/// can be polled and cancelled independently, like the SEO re-audit.
+pub struct RecrawlState {
+    pub cancellation: tokio_util::sync::CancellationToken,
+    pub progress: crate::features::results::commands::RecrawlProgress,
+}
+
 type ResultsCacheArc = std::sync::Arc<
     std::sync::Mutex<lru::LruCache<ResultsCacheKey, (Vec<crate::models::CrawlResult>, u32)>>,
 >;
@@ -63,6 +71,7 @@ pub struct AppState {
     pub crawls: Arc<RwLock<HashMap<String, CrawlState>>>,
     pub seo_audits: Arc<RwLock<HashMap<String, SeoAuditState>>>,
     pub extractions: Arc<RwLock<HashMap<String, ExtractionState>>>,
+    pub recrawls: Arc<RwLock<HashMap<String, RecrawlState>>>,
     pub results_cache: ResultsCacheArc,
     pub transfer_server: std::sync::Mutex<Option<crate::transfer::server::TransferServerState>>,
 }
@@ -106,6 +115,7 @@ pub fn open_app_state(db_path: &std::path::Path) -> Result<AppState, crate::erro
         crawls: Arc::new(RwLock::new(HashMap::new())),
         seo_audits: Arc::new(RwLock::new(HashMap::new())),
         extractions: Arc::new(RwLock::new(HashMap::new())),
+        recrawls: Arc::new(RwLock::new(HashMap::new())),
         results_cache: Arc::new(Mutex::new(lru::LruCache::new(
             NonZeroUsize::new(512).unwrap(),
         ))),
@@ -144,17 +154,19 @@ pub fn run() {
             // (`#![cfg(not(any(target_os = "android", target_os = "ios")))]`)
             // y registrarlos aquí rompía el build de Android.
             base.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                // A second launch focuses the existing main window instead of
-                // opening a second instance (which would fight over the DB).
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_focus();
-                }
+                // A second launch restores and focuses the existing main window
+                // (even if it was hidden to the tray) instead of opening a
+                // second instance that would fight over the DB.
+                crate::features::app::tray::show_main_window(app);
             }))
             .plugin(tauri_plugin_window_state::Builder::default().build())
+            .on_window_event(|window, event| {
+                crate::features::app::tray::handle_window_event(window, event);
+            })
         }
     };
 
-    builder
+    let app = builder
         .setup(|app| {
             let app_data_dir = match app.path().app_data_dir() {
                 Ok(dir) => dir,
@@ -178,7 +190,28 @@ pub fn run() {
                 }
             };
 
+            // Read the close-to-tray preference before moving the state into
+            // Tauri's managed state; default is enabled on desktop.
+            let minimize_to_tray = {
+                let db = state.db.lock().map_err(|e| {
+                    Box::new(crate::error::AppError::Crawl(e.to_string()))
+                        as Box<dyn std::error::Error>
+                })?;
+                match crate::db::CrawlRepo::new(&db, None).get_setting("minimize_to_tray") {
+                    Ok(Some(value)) => value != "false",
+                    _ => true,
+                }
+            };
+            app.manage(crate::features::app::tray::TrayPreferences::new(
+                minimize_to_tray,
+            ));
+
             app.manage(Arc::new(RwLock::new(state)));
+
+            // System tray icon (desktop only): restores the main window or
+            // quits the app. Mobile keeps the normal OS lifecycle.
+            #[cfg(not(mobile))]
+            crate::features::app::tray::setup_tray(app)?;
 
             // Shared HTTP client (connection pool + DNS reused across commands
             // instead of building a fresh client per request). Redirects are
@@ -241,6 +274,10 @@ pub fn run() {
             crate::commands::get_page_html,
             crate::commands::inline_assets,
             crate::commands::recrawl_page,
+            crate::commands::count_failed_pages,
+            crate::commands::start_bulk_recrawl,
+            crate::commands::get_recrawl_status,
+            crate::commands::stop_recrawl,
             crate::commands::capture_page_screenshot,
             // analytics
             crate::commands::get_dashboard_stats,
@@ -255,6 +292,8 @@ pub fn run() {
             crate::commands::get_dead_end_pages_page,
             crate::commands::get_top_anchors_page,
             crate::commands::get_external_domains_page,
+            crate::commands::get_redirect_summary,
+            crate::commands::get_redirect_chains_page,
             // snapshots
             crate::commands::list_crawl_snapshots,
             crate::commands::compare_crawls_page,
@@ -262,6 +301,10 @@ pub fn run() {
             crate::commands::set_snapshot_retention,
             // maintenance
             crate::commands::cleanup_orphans,
+            crate::commands::get_storage_usage,
+            crate::commands::clear_screenshots,
+            crate::commands::vacuum_database,
+            crate::commands::clear_caches,
             // pagespeed
             crate::commands::get_pagespeed_score,
             crate::commands::get_pagespeed_scores_bulk,
@@ -315,6 +358,15 @@ pub fn run() {
             crate::transfer::commands::open_share_sheet,
             crate::transfer::commands::bt_send,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        #[cfg(all(not(mobile), target_os = "macos"))]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            crate::features::app::tray::show_main_window(app_handle);
+        }
+        #[cfg(not(all(not(mobile), target_os = "macos")))]
+        let _ = (app_handle, event);
+    });
 }

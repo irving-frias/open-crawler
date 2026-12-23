@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use tokio::sync::Semaphore;
+
 use serde::Serialize;
 use tiny_http::{Header, Request, Response, Server, StatusCode};
 use tracing::{info, warn};
@@ -15,6 +17,9 @@ pub const DEFAULT_PORT: u16 = 45231;
 pub const DEFAULT_TTL_MINUTES: u64 = 15;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Upper bound on concurrent in-flight requests; beyond this the server
+/// answers 503 instead of spawning unbounded threads.
+const MAX_CONCURRENT_REQUESTS: usize = 16;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TransferInfo {
@@ -105,16 +110,24 @@ pub fn start_transfer_server(
         let stop_loop = stop.clone();
         let path_loop = file_path.to_path_buf();
         let token_loop = token.clone();
+        let file_name_enc_loop = file_name_enc.clone();
+        let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS));
         std::thread::spawn(move || {
             while !stop_loop.load(Ordering::SeqCst) {
                 match server_loop.recv_timeout(POLL_INTERVAL) {
                     Ok(Some(request)) => {
+                        let Ok(permit) = permits.clone().try_acquire_owned() else {
+                            respond_text(request, 503, "Too many requests");
+                            continue;
+                        };
                         let path = path_loop.clone();
                         let token = token_loop.clone();
+                        let file_name_enc = file_name_enc_loop.clone();
                         let stop_req = stop_loop.clone();
                         let expires = expires_at;
                         std::thread::spawn(move || {
-                            handle_request(request, path, token, expires, stop_req);
+                            handle_request(request, path, token, file_name_enc, expires, stop_req);
+                            drop(permit);
                         });
                     }
                     Ok(None) => {}
@@ -251,6 +264,7 @@ fn handle_request(
     request: Request,
     path: PathBuf,
     token: String,
+    file_name_enc: String,
     expires_at: SystemTime,
     stop: Arc<AtomicBool>,
 ) {
@@ -261,34 +275,88 @@ fn handle_request(
     }
 
     let url = request.url().to_string();
-    let path_segment = url.split('?').next().unwrap_or(&url).to_string();
+    let path_segment = url.split('?').next().unwrap_or(&url);
 
-    match path_segment.as_str() {
+    match path_segment {
         "/health" => respond_text(request, 200, "ok"),
-        "/" => {
-            let ttl_minutes = expires_at
-                .duration_since(SystemTime::now())
-                .map(|d| d.as_secs().div_ceil(60))
-                .unwrap_or(1);
-            respond_landing(request, &path, &token, ttl_minutes);
-        }
-        _ => {
-            let expected = format!("/dl/{token}/");
-            if path_segment.starts_with(&expected) {
+        p if p.starts_with("/dl/") => {
+            let rest = &p["/dl/".len()..];
+            let Some((presented_token, tail)) = rest.split_once('/') else {
+                respond_text(request, 404, "Not found");
+                return;
+            };
+            if !constant_time_eq(presented_token.as_bytes(), token.as_bytes()) {
+                respond_text(request, 404, "Not found");
+                return;
+            }
+            if tail.is_empty() {
+                let ttl_minutes = expires_at
+                    .duration_since(SystemTime::now())
+                    .map(|d| d.as_secs().div_ceil(60))
+                    .unwrap_or(1);
+                respond_landing(request, &path, &token, &file_name_enc, ttl_minutes);
+            } else if file_tail_matches(tail, &file_name_enc, &path) {
                 respond_file(request, &path);
             } else {
                 respond_text(request, 404, "Not found");
             }
         }
+        // The root path must not reveal the share token; the landing page is
+        // only served under the token-scoped `/dl/{token}/` URL.
+        _ => respond_text(request, 404, "Not found"),
     }
 }
 
-fn respond_landing(request: Request, path: &Path, token: &str, ttl_minutes: u64) {
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "open-crawler.ocproj".to_string());
-    let name_enc = percent_encode(&file_name);
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= *x ^ *y;
+    }
+    diff == 0
+}
+
+/// Accepts the exact encoded file name or its percent-decoded form (browsers
+/// leave some characters unescaped). Rejects any nested path.
+fn file_tail_matches(tail: &str, file_name_enc: &str, path: &Path) -> bool {
+    if tail.contains('/') {
+        return false;
+    }
+    if tail == file_name_enc {
+        return true;
+    }
+    let file_name = file_name_of(path);
+    percent_encoding::percent_decode_str(tail)
+        .decode_utf8()
+        .map(|decoded| decoded.as_ref() == file_name.as_str())
+        .unwrap_or(false)
+}
+
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn respond_landing(
+    request: Request,
+    path: &Path,
+    token: &str,
+    file_name_enc: &str,
+    ttl_minutes: u64,
+) {
+    let file_name = file_name_of(path);
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let size_mb = size as f64 / (1024.0 * 1024.0);
     let size_label = if size_mb >= 1.0 {
@@ -296,12 +364,15 @@ fn respond_landing(request: Request, path: &Path, token: &str, ttl_minutes: u64)
     } else {
         format!("{} KB", size / 1024)
     };
-    let url = format!("/dl/{token}/{name_enc}");
+    let url = format!("/dl/{token}/{file_name_enc}");
     let expiry_label = if ttl_minutes == 1 {
         "expires in 1 minute".to_string()
     } else {
         format!("expires in {ttl_minutes} minutes")
     };
+    let file_name_html = escape_html(&file_name);
+    let url_html = escape_html(&url);
+    let size_html = escape_html(&size_label);
 
     let html = format!(
         r#"<!doctype html>
@@ -324,15 +395,15 @@ fn respond_landing(request: Request, path: &Path, token: &str, ttl_minutes: u64)
 </head>
 <body>
   <div class="card">
-    <h1>{file_name}</h1>
-    <p>{size_label}</p>
-    <a class="btn" href="{url}">Download package</a>
+    <h1>{file_name_html}</h1>
+    <p>{size_html}</p>
+    <a class="btn" href="{url_html}">Download package</a>
     <p class="meta">Sent from Open Crawler · {expiry_label}</p>
   </div>
 </body>
 </html>"#
     );
-    respond_text(request, 200, &html);
+    respond_html(request, 200, &html);
 }
 
 fn respond_file(request: Request, path: &Path) {
@@ -340,10 +411,13 @@ fn respond_file(request: Request, path: &Path) {
         Ok(f) => f,
         Err(_) => return respond_text(request, 500, "Cannot read file"),
     };
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "open-crawler.ocproj".to_string());
+    let file_name: String = file_name_of(path)
+        .chars()
+        .map(|c| match c {
+            '"' | '\r' | '\n' => '_',
+            _ => c,
+        })
+        .collect();
 
     let mut response = Response::from_file(file);
     let disposition = format!("attachment; filename=\"{file_name}\"");
@@ -353,15 +427,48 @@ fn respond_file(request: Request, path: &Path) {
     if let Ok(h) = Header::from_bytes("Content-Type", "application/octet-stream") {
         response = response.with_header(h);
     }
+    for (name, value) in [
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-store"),
+    ] {
+        if let Ok(h) = Header::from_bytes(name, value) {
+            response = response.with_header(h);
+        }
+    }
     let _ = request.respond(response);
 }
 
+fn text_headers() -> Vec<Header> {
+    [
+        ("Content-Type", "text/plain; charset=utf-8"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-store"),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| Header::from_bytes(name, value).ok())
+    .collect()
+}
+
 fn respond_text(request: Request, status: u16, body: &str) {
-    let response = Response::from_string(body.to_string())
-        .with_status_code(StatusCode(status))
-        .with_header(
-            Header::from_bytes("Content-Type", "text/plain; charset=utf-8").expect("valid header"),
-        );
+    let mut response = Response::from_string(body.to_string()).with_status_code(StatusCode(status));
+    for header in text_headers() {
+        response = response.with_header(header);
+    }
+    let _ = request.respond(response);
+}
+
+fn respond_html(request: Request, status: u16, body: &str) {
+    let mut response = Response::from_string(body.to_string()).with_status_code(StatusCode(status));
+    for (name, value) in [
+        ("Content-Type", "text/html; charset=utf-8"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Cache-Control", "no-store"),
+        ("Referrer-Policy", "no-referrer"),
+    ] {
+        if let Ok(header) = Header::from_bytes(name, value) {
+            response = response.with_header(header);
+        }
+    }
     let _ = request.respond(response);
 }
 
@@ -388,12 +495,18 @@ mod tests {
             crawls: Arc::new(RwLock::new(HashMap::new())),
             seo_audits: Arc::new(RwLock::new(HashMap::new())),
             extractions: Arc::new(RwLock::new(HashMap::new())),
+            recrawls: Arc::new(RwLock::new(HashMap::new())),
             results_cache: Arc::new(StdMutex::new(cache)),
             transfer_server: StdMutex::new(None),
         }
     }
 
     fn http_get(addr: &str, path: &str) -> (u16, String) {
+        let (status, _, body) = http_get_full(addr, path);
+        (status, body)
+    }
+
+    fn http_get_full(addr: &str, path: &str) -> (u16, String, String) {
         let mut stream = std::net::TcpStream::connect(addr).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -458,7 +571,7 @@ mod tests {
             }
         }
         body.truncate(read_total);
-        (status, String::from_utf8_lossy(&body).to_string())
+        (status, head, String::from_utf8_lossy(&body).to_string())
     }
 
     #[test]
@@ -497,8 +610,35 @@ mod tests {
         let (status, _) = http_get(&addr, "/dl/wrong-token/x");
         assert_eq!(status, 404);
 
-        let (status, _) = http_get(&addr, "/");
+        // Root must not expose the share token; landing lives under /dl/{token}/.
+        let (status, body) = http_get(&addr, "/");
+        assert_eq!(status, 404);
+        assert!(!body.contains(&info.token));
+
+        let (status, headers, body) = http_get_full(&addr, &format!("/dl/{}/", info.token));
         assert_eq!(status, 200);
+        assert!(headers.to_lowercase().contains("content-type: text/html"));
+        assert!(headers
+            .to_lowercase()
+            .contains("x-content-type-options: nosniff"));
+        assert!(headers.to_lowercase().contains("cache-control: no-store"));
+        assert!(headers
+            .to_lowercase()
+            .contains("referrer-policy: no-referrer"));
+        assert!(body.contains("pkg.ocproj"));
+        assert!(body.contains(&format!("/dl/{}/pkg.ocproj", info.token)));
+
+        // Only exact package paths are served; nested/extra paths are 404.
+        let (status, _) = http_get(&addr, &format!("/dl/{}/extra/path", info.token));
+        assert_eq!(status, 404);
+        let (status, _) = http_get(&addr, &format!("/dl/{}/pkg.ocproj/more", info.token));
+        assert_eq!(status, 404);
+        let (status, _) = http_get(&addr, &format!("/dl/{}", info.token));
+        assert_eq!(status, 404);
+        // Query strings are ignored when routing.
+        let (status, body) = http_get(&addr, &format!("/dl/{}/pkg.ocproj?dl=1", info.token));
+        assert_eq!(status, 200);
+        assert_eq!(body.trim(), "package-data");
 
         let active = active_transfer(&state).unwrap();
         assert_eq!(active.token, info.token);
@@ -560,6 +700,41 @@ mod tests {
             "served file must be removed on stop"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn escape_html_escapes_special_characters() {
+        assert_eq!(
+            escape_html(r#"<script>alert("x") & 'y'</script>"#),
+            "&lt;script&gt;alert(&quot;x&quot;) &amp; &#39;y&#39;&lt;/script&gt;"
+        );
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn landing_page_escapes_file_name() {
+        let dir = std::env::temp_dir().join(format!("oc-transfer-xss-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("evil<script>.ocproj");
+        std::fs::write(&path, b"data").unwrap();
+
+        let state = test_state();
+        let info = start_transfer_server(&state, &path, 1, None).unwrap();
+        let addr = format!("127.0.0.1:{}", info.port);
+
+        let (status, headers, body) = http_get_full(&addr, &format!("/dl/{}/", info.token));
+        assert_eq!(status, 200);
+        assert!(headers.to_lowercase().contains("content-type: text/html"));
+        assert!(body.contains("evil&lt;script&gt;.ocproj"));
+        assert!(!body.contains("<script>"));
+        // The href must stay percent-encoded.
+        assert!(body.contains("evil%3Cscript%3E.ocproj"));
+
+        stop_transfer_server(&state).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

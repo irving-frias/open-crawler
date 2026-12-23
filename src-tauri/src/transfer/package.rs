@@ -18,6 +18,10 @@ use crate::models::CrawlConfig;
 pub const PACKAGE_FORMAT: u32 = 1;
 const DB_ENTRY: &str = "open-crawler.db";
 const MANIFEST_ENTRY: &str = "manifest.json";
+/// Import caps: the manifest is a tiny JSON document and the SQLite snapshot
+/// is bounded so a malicious zip cannot expand without limit.
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_DB_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 // ==================== Manifest ====================
 
@@ -368,36 +372,30 @@ fn import_package_inner(
     let dir = work.join(format!("import-{id}"));
     fs::create_dir_all(&dir)?;
 
-    let manifest = read_package(file_path, &dir)?;
+    let result = (|| -> Result<ImportSummary, AppError> {
+        let manifest = read_package(file_path, &dir)?;
 
-    // A package built with a future format version is not safe to import.
-    if manifest.format > PACKAGE_FORMAT {
-        let _ = fs::remove_dir_all(&dir);
-        return Err(AppError::Crawl(format!(
-            "Package format {} is newer than supported ({PACKAGE_FORMAT})",
-            manifest.format
-        )));
-    }
+        // Verify the checksum before touching any data.
+        let db_path = dir.join(DB_ENTRY);
+        let actual = file_sha256(&db_path)?;
+        if actual != manifest.sha256 {
+            return Err(AppError::Crawl(
+                "Package checksum mismatch — file is corrupted or tampered with".to_string(),
+            ));
+        }
 
-    // Verify the checksum before touching any data.
-    let db_path = dir.join(DB_ENTRY);
-    let actual = file_sha256(&db_path)?;
-    if actual != manifest.sha256 {
-        let _ = fs::remove_dir_all(&dir);
-        return Err(AppError::Crawl(
-            "Package checksum mismatch — file is corrupted or tampered with".to_string(),
-        ));
-    }
+        let src = Connection::open(&db_path)?;
+        // Bring older snapshots up to the current schema before copying.
+        crate::db::schema::run_migrations(&src)?;
 
-    let src = Connection::open(&db_path)?;
-    // Bring older snapshots up to the current schema before copying.
-    crate::db::schema::run_migrations(&src)?;
+        let mut summary = ImportSummary::default();
+        copy_projects(&src, repo, &mut summary, mode)?;
+        Ok(summary)
+    })();
 
-    let mut summary = ImportSummary::default();
-    copy_projects(&src, repo, &mut summary, mode)?;
-
-    drop(src);
+    // Always remove the extraction directory, even when the import fails.
     let _ = fs::remove_dir_all(&dir);
+    let summary = result?;
 
     info!(
         "Imported package: {} imported, {} skipped",
@@ -410,37 +408,82 @@ fn import_package_inner(
 /// Opens the package zip, extracts the two entries to `dir`, and returns the
 /// parsed manifest. Only the expected entry names are touched (no path
 /// traversal possible because nothing user-controlled is treated as a path).
+///
+/// Two passes: the manifest is read (bounded) and its format validated before
+/// the database is extracted (also bounded), so a package with a future format
+/// or an oversized entry is rejected without unbounded disk/memory use.
 fn read_package(file_path: &Path, dir: &Path) -> Result<PackageManifest, AppError> {
     let file = File::open(file_path)?;
     let mut archive = zip::ZipArchive::new(file)?;
 
+    // Pass 1: read and validate the manifest.
     let mut manifest: Option<PackageManifest> = None;
-    let mut db_written = false;
-
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let name = entry.name()?.into_owned();
-        match name.as_str() {
-            MANIFEST_ENTRY => {
-                let mut buf = String::new();
-                entry.read_to_string(&mut buf)?;
-                manifest = Some(serde_json::from_str(&buf)?);
-            }
-            DB_ENTRY => {
-                let mut out = File::create(dir.join(DB_ENTRY))?;
-                std::io::copy(&mut entry, &mut out)?;
-                db_written = true;
-            }
-            _ => {} // ignore anything else
+        let entry = archive.by_index(i)?;
+        if entry.name()? != MANIFEST_ENTRY {
+            continue;
         }
+        let mut buf = Vec::new();
+        entry.take(MAX_MANIFEST_BYTES + 1).read_to_end(&mut buf)?;
+        if buf.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(AppError::Crawl(format!(
+                "Package manifest exceeds {MAX_MANIFEST_BYTES} bytes"
+            )));
+        }
+        let text = String::from_utf8(buf)
+            .map_err(|e| AppError::Crawl(format!("Package manifest is not UTF-8: {e}")))?;
+        manifest = Some(serde_json::from_str(&text)?);
+        break;
     }
-
     let manifest =
         manifest.ok_or_else(|| AppError::Crawl("Package has no manifest".to_string()))?;
+    if manifest.format > PACKAGE_FORMAT {
+        return Err(AppError::Crawl(format!(
+            "Package format {} is newer than supported ({PACKAGE_FORMAT})",
+            manifest.format
+        )));
+    }
+
+    // Pass 2: extract the database with a hard size cap.
+    let mut db_written = false;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i)?;
+        if entry.name()? != DB_ENTRY {
+            continue;
+        }
+        if entry.size() > MAX_DB_BYTES {
+            return Err(AppError::Crawl(format!(
+                "Package database exceeds {MAX_DB_BYTES} bytes"
+            )));
+        }
+        let out = File::create(dir.join(DB_ENTRY))?;
+        let mut out = std::io::BufWriter::new(out);
+        copy_capped(entry, &mut out, MAX_DB_BYTES)?;
+        out.flush()?;
+        db_written = true;
+        break;
+    }
     if !db_written {
         return Err(AppError::Crawl("Package has no database".to_string()));
     }
     Ok(manifest)
+}
+
+/// Copies at most `max` bytes from `reader` into `writer`, failing instead of
+/// silently truncating when the source is larger.
+fn copy_capped<R: Read, W: Write>(
+    mut reader: R,
+    writer: &mut W,
+    max: u64,
+) -> Result<u64, AppError> {
+    let mut limited = (&mut reader).take(max + 1);
+    let copied = std::io::copy(&mut limited, writer)?;
+    if copied > max {
+        return Err(AppError::Crawl(format!(
+            "Package entry exceeds {max} bytes"
+        )));
+    }
+    Ok(copied)
 }
 
 #[derive(Debug)]
@@ -1809,5 +1852,75 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
             .unwrap();
         assert_eq!(project_count, 0, "no data must be imported on failure");
+    }
+
+    fn assert_no_import_dirs(work: &Path) {
+        let leftovers: Vec<String> = fs::read_dir(work)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| n.starts_with("import-"))
+            .collect();
+        assert!(leftovers.is_empty(), "import dirs leaked: {leftovers:?}");
+    }
+
+    fn write_raw_package(path: &Path, manifest: &str, db: &[u8]) {
+        let file = File::create(path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file(MANIFEST_ENTRY, opts).unwrap();
+        zip.write_all(manifest.as_bytes()).unwrap();
+        zip.start_file(DB_ENTRY, opts).unwrap();
+        zip.write_all(db).unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn copy_capped_rejects_oversized_input() {
+        let mut out = Vec::new();
+        copy_capped(&b"1234567890"[..], &mut out, 10).unwrap();
+        assert_eq!(out, b"1234567890");
+
+        let mut out = Vec::new();
+        let err = copy_capped(&b"12345678901"[..], &mut out, 10).unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "got: {err}");
+    }
+
+    #[test]
+    fn test_import_rejects_oversized_manifest_and_cleans_up() {
+        let work = TempDir::new("bigmanifest");
+        let pkg = work.0.join("big.ocproj");
+        let oversized = " ".repeat((MAX_MANIFEST_BYTES as usize) + 1);
+        write_raw_package(&pkg, &oversized, b"not-a-db");
+
+        let dest_conn = temp_conn(&work.0.join("dest.db"));
+        let dest_repo = CrawlRepo::new(&dest_conn, None);
+        let err = import_package_inner(&dest_repo, &work.0, &pkg, ImportMode::Skip)
+            .expect_err("oversized manifest must be rejected");
+        assert!(err.to_string().contains("manifest exceeds"), "got: {err}");
+        assert_no_import_dirs(&work.0);
+    }
+
+    #[test]
+    fn test_import_rejects_newer_format_before_extracting_db_and_cleans_up() {
+        let work = TempDir::new("newformat");
+        let pkg = work.0.join("newer.ocproj");
+        let manifest = format!(
+            r#"{{"format":{},"app_version":"9.9.9","exported_at":"2026-01-01T00:00:00Z","sha256":"deadbeef","include_credentials":false,"projects":[]}}"#,
+            PACKAGE_FORMAT + 1
+        );
+        // The DB entry would fail the checksum check, but the format is
+        // validated first, before the DB is extracted or hashed.
+        write_raw_package(&pkg, &manifest, b"junk");
+
+        let dest_conn = temp_conn(&work.0.join("dest.db"));
+        let dest_repo = CrawlRepo::new(&dest_conn, None);
+        let err = import_package_inner(&dest_repo, &work.0, &pkg, ImportMode::Skip)
+            .expect_err("newer format must be rejected");
+        assert!(
+            err.to_string().contains("newer than supported"),
+            "got: {err}"
+        );
+        assert_no_import_dirs(&work.0);
     }
 }

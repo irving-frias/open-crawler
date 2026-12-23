@@ -27,13 +27,47 @@
     onDetail,
     searchQuery = '',
     onSearch,
+    selectedIds = $bindable([]),
   }: {
     items: any[];
     expandedUrl: string;
     onDetail?: (pageId: string) => void;
     searchQuery?: string;
     onSearch?: (query: string) => void;
+    selectedIds?: string[];
   } = $props();
+
+  const selectedSet = $derived(new Set(selectedIds));
+  const allSelected = $derived(
+    items.length > 0 && items.every((page: any) => selectedSet.has(page.id))
+  );
+  const someSelected = $derived(items.some((page: any) => selectedSet.has(page.id)));
+
+  function toggleRow(id: string) {
+    selectedIds = selectedSet.has(id)
+      ? selectedIds.filter((selected) => selected !== id)
+      : [...selectedIds, id];
+  }
+
+  function toggleAll() {
+    if (allSelected) {
+      const pageIds = new Set(items.map((page: any) => page.id));
+      selectedIds = selectedIds.filter((id) => !pageIds.has(id));
+    } else {
+      const next = new Set(selectedIds);
+      for (const page of items) next.add(page.id);
+      selectedIds = [...next];
+    }
+  }
+
+  function setIndeterminate(node: HTMLInputElement, value: boolean) {
+    node.indeterminate = value;
+    return {
+      update(next: boolean) {
+        node.indeterminate = next;
+      },
+    };
+  }
 
   // eslint-disable-next-line svelte/prefer-writable-derived -- localSearch is user-editable, searchQuery prop is not bindable
   let localSearch = $state('');
@@ -183,6 +217,16 @@
   </div>
 
   <div class="header-row">
+    <div class="col-select">
+      <input
+        type="checkbox"
+        class="row-check"
+        checked={allSelected}
+        onchange={toggleAll}
+        use:setIndeterminate={someSelected && !allSelected}
+        aria-label={m['recrawl.select_all']()}
+      />
+    </div>
     <div class="col-url">{m['results.col.url']()}</div>
     <div class="col-status">{m['results.col.status']()}</div>
     <div class="col-issues">{m['results.col.issues']()}</div>
@@ -204,6 +248,15 @@
           class:has-issues={row.issues.length > 0}
           class:expanded={isExpanded}
         >
+          <div class="col-select">
+            <input
+              type="checkbox"
+              class="row-check"
+              checked={selectedSet.has(row.page.id)}
+              onchange={() => toggleRow(row.page.id)}
+              aria-label={m['recrawl.select_page']({ url: row.page.url })}
+            />
+          </div>
           <div class="col-url">
             <a
               class="url-link"
@@ -372,7 +425,7 @@
 
   .header-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 90px 176px;
+    grid-template-columns: 32px minmax(0, 1fr) 90px 176px;
     position: sticky;
     top: 0;
     z-index: 10;
@@ -382,6 +435,24 @@
     -webkit-backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border);
     box-shadow: var(--shadow-sticky);
+  }
+
+  .header-row > div.col-select {
+    padding: 14px 0;
+    justify-content: center;
+  }
+
+  .col-select {
+    display: flex;
+    align-items: center;
+  }
+
+  .row-check {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+    accent-color: var(--accent);
   }
 
   .header-row > div {
@@ -413,7 +484,7 @@
 
   .table-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 90px 176px;
+    grid-template-columns: 32px minmax(0, 1fr) 90px 176px;
     grid-template-rows: auto;
     min-height: var(--row-height);
     padding: 0 16px;
@@ -724,8 +795,14 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 12px 16px;
+    padding: 12px 16px 12px 44px;
     position: relative;
+  }
+
+  .main-row > .col-select {
+    position: absolute;
+    top: 14px;
+    left: 16px;
   }
 
   .col-url {
@@ -782,15 +859,19 @@
   @media (min-width: 768px) {
     .header-row {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 90px 176px;
+      grid-template-columns: 32px minmax(0, 1fr) 90px 176px;
     }
 
     .table-row {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 90px 176px;
+      grid-template-columns: 32px minmax(0, 1fr) 90px 176px;
       min-height: var(--row-height);
       padding: 0 16px;
       align-items: center;
+    }
+
+    .main-row > .col-select {
+      position: static;
     }
 
     .col-url {

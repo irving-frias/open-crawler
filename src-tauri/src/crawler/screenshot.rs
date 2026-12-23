@@ -7,6 +7,22 @@ use crate::error::AppError;
 const SCREENSHOT_WIDTH: u32 = 1280;
 const SCREENSHOT_HEIGHT: u32 = 900;
 
+/// Chrome's sandbox stays enabled by default: disabling it lets a malicious
+/// page run the renderer with the user's full privileges. Containers/CI that
+/// cannot create the required namespaces can opt out explicitly with
+/// `OPEN_CRAWLER_CHROME_NO_SANDBOX=1`.
+pub(crate) fn chrome_no_sandbox_arg() -> Option<&'static str> {
+    let requested = std::env::var("OPEN_CRAWLER_CHROME_NO_SANDBOX").ok();
+    no_sandbox_requested(requested.as_deref()).then_some("--no-sandbox")
+}
+
+fn no_sandbox_requested(value: Option<&str>) -> bool {
+    matches!(
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes")
+    )
+}
+
 /// Capture a full-page screenshot of a URL using system Chrome/Chromium.
 /// Returns PNG bytes.
 pub fn capture_screenshot(url: &str) -> Result<Vec<u8>, AppError> {
@@ -15,18 +31,21 @@ pub fn capture_screenshot(url: &str) -> Result<Vec<u8>, AppError> {
     let tmp_file = NamedTempFile::new().map_err(|e| AppError::Crawl(e.to_string()))?;
     let output_path = tmp_file.path().to_str().unwrap_or("/tmp/screenshot.png");
 
-    let output = Command::new(&chrome_path)
-        .args([
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--disable-software-rasterizer",
-            &format!("--window-size={},{}", SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT),
-            &format!("--screenshot={}", output_path),
-            "--hide-scrollbars",
-            "--virtual-time-budget=5000",
-            url,
-        ])
+    let mut command = Command::new(&chrome_path);
+    command.args([
+        "--headless",
+        "--disable-gpu",
+        "--disable-software-rasterizer",
+        &format!("--window-size={},{}", SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT),
+        &format!("--screenshot={}", output_path),
+        "--hide-scrollbars",
+        "--virtual-time-budget=5000",
+        url,
+    ]);
+    if let Some(flag) = chrome_no_sandbox_arg() {
+        command.arg(flag);
+    }
+    let output = command
         .output()
         .map_err(|e| AppError::Crawl(format!("Failed to run Chrome: {}", e)))?;
 
@@ -150,5 +169,16 @@ mod tests {
 
         // Exists, exits 0, but is not a browser.
         assert!(!chrome_works("/bin/echo"));
+    }
+
+    #[test]
+    fn no_sandbox_is_opt_in_only() {
+        assert!(!no_sandbox_requested(None));
+        assert!(!no_sandbox_requested(Some("")));
+        assert!(!no_sandbox_requested(Some("0")));
+        assert!(!no_sandbox_requested(Some("false")));
+        assert!(no_sandbox_requested(Some("1")));
+        assert!(no_sandbox_requested(Some("true")));
+        assert!(no_sandbox_requested(Some(" YES ")));
     }
 }

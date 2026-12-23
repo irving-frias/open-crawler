@@ -51,6 +51,7 @@ export type TabValue =
   | 'comparator'
   | 'duplicates'
   | 'keywords'
+  | 'redirects'
   | 'schedule'
   | 'seo'
   | 'links'
@@ -548,6 +549,17 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
               sitemaps: String(p.sitemaps_checked),
             });
       })
+    );
+
+    register(
+      listen<{ job_id: string; project_id: string; catch_up?: boolean }>(
+        'scheduled-job-ran',
+        (event) => {
+          if (event.payload.catch_up) {
+            toast.info(m['schedule.catch_up_toast']());
+          }
+        }
+      )
     );
   }
 

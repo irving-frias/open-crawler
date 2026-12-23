@@ -28,6 +28,7 @@ export const NAV_ZONES: readonly NavZone[] = [
       'site_tree',
       'duplicates',
       'keywords',
+      'redirects',
       'seo',
       'links',
       'extraction',

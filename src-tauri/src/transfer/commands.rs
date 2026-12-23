@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::features::with_repo;
+use crate::net_guard;
 use crate::transfer::obex;
 use crate::transfer::package::{
     export_package as package_export, import_package as package_import, ExportPackageInfo,
@@ -288,24 +289,52 @@ pub async fn start_transfer_server(
     file_path: String,
     minutes: Option<u64>,
 ) -> Result<TransferInfo, AppError> {
-    // Only the managed transfers dir is cleaned up automatically; files the
-    // user picked via a save dialog are left untouched.
+    // Only packages inside the managed transfers dir (which are cleaned up
+    // automatically) or `.ocproj` files picked via a save dialog may be
+    // shared; never expose arbitrary local files over the LAN.
+    let canonical_file = std::fs::canonicalize(Path::new(&file_path))
+        .map_err(|e| AppError::Crawl(format!("file not found: {e}")))?;
+    if !canonical_file.is_file() {
+        return Err(AppError::Crawl(format!(
+            "{} is not a file",
+            canonical_file.display()
+        )));
+    }
+
     let transfers_dir = app
         .path()
         .app_data_dir()
         .ok()
         .map(|dir| dir.join("transfers"));
-    if let Some(dir) = &transfers_dir {
+    let transfers_dir_canon = if let Some(dir) = &transfers_dir {
         let _ = std::fs::create_dir_all(dir);
         sweep_stale_transfers(dir);
+        std::fs::canonicalize(dir).ok()
+    } else {
+        None
+    };
+
+    let in_transfers_dir = transfers_dir_canon
+        .as_deref()
+        .map(|dir| canonical_file.starts_with(dir))
+        .unwrap_or(false);
+    let is_package = canonical_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("ocproj"))
+        .unwrap_or(false);
+    if !in_transfers_dir && !is_package {
+        return Err(AppError::Crawl(
+            "Only .ocproj packages can be shared over the local network".to_string(),
+        ));
     }
 
     let state_read = state.read().await;
     server::start_transfer_server(
         &state_read,
-        Path::new(&file_path),
+        &canonical_file,
         minutes.unwrap_or(0),
-        transfers_dir.as_deref(),
+        transfers_dir_canon.as_deref(),
     )
 }
 
@@ -323,8 +352,17 @@ pub async fn get_active_transfer(
     Ok(server::active_transfer(&state_read))
 }
 
+/// Upper bound for a downloaded package; protects the disk from a hostile or
+/// runaway transfer server.
+const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const MAX_TRANSFER_REDIRECTS: usize = 5;
+
 /// Downloads a package from a transfer URL (typed or scanned from a QR code)
 /// into `dest`, reporting progress via the `transfer-progress` event.
+///
+/// `dest` must be an `.ocproj` file directly inside the app's managed
+/// `transfers` directory, and both the initial URL and every redirect hop are
+/// validated by [`net_guard::validate_transfer_http_url`].
 #[tauri::command]
 pub async fn download_transfer(
     app: AppHandle,
@@ -332,11 +370,65 @@ pub async fn download_transfer(
     url: String,
     dest: String,
 ) -> Result<(), AppError> {
-    let response = http
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| AppError::Crawl(format!("download failed: {e}")))?;
+    let transfers_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::Crawl(e.to_string()))?
+        .join("transfers");
+    std::fs::create_dir_all(&transfers_dir)?;
+    let base = std::fs::canonicalize(&transfers_dir)?;
+
+    let requested = Path::new(&dest);
+    let file_name = requested
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && !n.starts_with('.'))
+        .ok_or_else(|| AppError::Crawl("invalid destination file name".to_string()))?;
+    if !file_name.to_ascii_lowercase().ends_with(".ocproj") {
+        return Err(AppError::Crawl(
+            "downloads must be saved as .ocproj packages".to_string(),
+        ));
+    }
+    let parent_is_transfers = requested
+        .parent()
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .map(|p| p == base)
+        .unwrap_or(false);
+    if !parent_is_transfers {
+        return Err(AppError::Crawl(
+            "downloads must be saved inside the app transfers directory".to_string(),
+        ));
+    }
+    let dest_path = base.join(file_name);
+
+    // Validate the initial URL and re-validate every redirect hop (the shared
+    // client uses `Policy::none`). This keeps the command from being turned
+    // into an SSRF probe against loopback or cloud-metadata services.
+    let mut current = net_guard::validate_transfer_http_url(&url).await?;
+    let mut hops = 0usize;
+    let response = loop {
+        let response = http
+            .get(current.as_str())
+            .send()
+            .await
+            .map_err(|e| AppError::Crawl(format!("download failed: {}", e.without_url())))?;
+        if response.status().is_redirection() && hops < MAX_TRANSFER_REDIRECTS {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            if let Some(location) = location {
+                let next = current
+                    .join(&location)
+                    .map_err(|e| AppError::Crawl(format!("invalid redirect URL: {e}")))?;
+                current = net_guard::validate_transfer_http_url(next.as_str()).await?;
+                hops += 1;
+                continue;
+            }
+        }
+        break response;
+    };
 
     if !response.status().is_success() {
         return Err(AppError::Crawl(format!(
@@ -344,22 +436,44 @@ pub async fn download_transfer(
             response.status()
         )));
     }
+    if let Some(len) = response.content_length() {
+        if len > MAX_DOWNLOAD_BYTES {
+            return Err(AppError::Crawl(format!(
+                "download is too large ({len} bytes)"
+            )));
+        }
+    }
 
     let total = response.content_length().unwrap_or(0);
-    if let Some(parent) = Path::new(&dest).parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut file = tokio::fs::File::create(&dest).await?;
+    let mut file = tokio::fs::File::create(&dest_path).await?;
     let mut processed: u64 = 0;
-
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| AppError::Crawl(format!("download error: {e}")))?;
-        file.write_all(&chunk)
+    let result: Result<(), AppError> = async {
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk
+                .map_err(|e| AppError::Crawl(format!("download error: {}", e.without_url())))?;
+            processed += chunk.len() as u64;
+            if processed > MAX_DOWNLOAD_BYTES {
+                return Err(AppError::Crawl(
+                    "download exceeds the 2 GB limit".to_string(),
+                ));
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| AppError::Crawl(format!("write error: {e}")))?;
+            emit_transfer_progress(&app, "download", processed, total);
+        }
+        file.flush()
             .await
             .map_err(|e| AppError::Crawl(format!("write error: {e}")))?;
-        processed += chunk.len() as u64;
-        emit_transfer_progress(&app, "download", processed, total);
+        Ok(())
+    }
+    .await;
+
+    if let Err(e) = result {
+        drop(file);
+        let _ = tokio::fs::remove_file(&dest_path).await;
+        return Err(e);
     }
     emit_transfer_progress(&app, "download", processed, processed);
     Ok(())

@@ -20,6 +20,7 @@ describe('primary navigation (UI-011)', () => {
       'site_tree',
       'duplicates',
       'keywords',
+      'redirects',
       'seo',
       'links',
       'extraction',

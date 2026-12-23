@@ -644,7 +644,72 @@ export interface SeoAuditProgress {
   percent: number;
 }
 
+export interface RecrawlProgress {
+  project_id: string;
+  processed: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  percent: number;
+}
+
+export interface RecrawlComplete {
+  project_id: string;
+  cancelled: boolean;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  total: number;
+}
+
 export interface FixSuggestion {
   suggestion: string;
   corrected_html?: string | null;
+}
+
+export interface RedirectHopRow {
+  from_url: string;
+  to_url: string;
+  status_code: number;
+  hop_index: number;
+}
+
+export interface RedirectChain {
+  page_id: string;
+  page_url: string;
+  final_status: number | null;
+  title: string | null;
+  hops: RedirectHopRow[];
+  is_chain: boolean;
+  is_loop: boolean;
+  is_temporary: boolean;
+  has_broken_target: boolean;
+}
+
+export interface RedirectSummary {
+  total_redirected: number;
+  total_hops: number;
+  permanent: number;
+  temporary: number;
+  chains: number;
+  loops: number;
+  broken_targets: number;
+}
+
+export interface StorageUsage {
+  db_bytes: number;
+  wal_bytes: number;
+  html_spool_bytes: number;
+  screenshots_bytes: number;
+  screenshots_count: number;
+  pages: number;
+  snapshots: number;
+  pagespeed_cached: number;
+  crux_cached: number;
+}
+
+export interface CacheClearReport {
+  results_cache_entries: number;
+  pagespeed_entries: number;
+  crux_entries: number;
 }

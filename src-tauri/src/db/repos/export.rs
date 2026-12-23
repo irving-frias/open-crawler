@@ -84,6 +84,16 @@ impl<'a> CrawlRepo<'a> {
         Ok(n as u32)
     }
 
+    /// Rows produced by the "Redirects" XLSX sheet: one per captured hop.
+    pub fn count_redirects(&self, project_id: &str) -> Result<u32, AppError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM page_redirects WHERE project_id = ?1",
+            params![project_id],
+            |row| row.get(0),
+        )?;
+        Ok(n as u32)
+    }
+
     /// Rows produced by the SEO audit export sheets: one per page×category,
     /// plus one per failing check and one per priority fix. Counted from the
     /// normalized tables (`seo_category_scores`, `seo_check_issues`) and the

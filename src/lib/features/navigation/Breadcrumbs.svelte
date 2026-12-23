@@ -30,6 +30,8 @@
         return m['tabs.duplicates']();
       case 'keywords':
         return m['tabs.keywords']();
+      case 'redirects':
+        return m['tabs.redirects']();
       case 'schedule':
         return m['tabs.schedule']();
       case 'seo':

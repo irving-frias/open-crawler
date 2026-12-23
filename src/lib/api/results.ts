@@ -5,6 +5,7 @@ import type {
   IssueCount,
   PageDetail,
   PaginatedResults,
+  RecrawlProgress,
   SiteTreeFullNode,
   SiteTreeNode,
 } from './types';
@@ -57,6 +58,30 @@ export function getPageIdByUrl(projectId: string, url: string): Promise<string |
 
 export function recrawlPage(pageId: string): Promise<CrawlResult> {
   return invoke<CrawlResult>('recrawl_page', { pageId });
+}
+
+export function countFailedPages(projectId: string): Promise<number> {
+  return invoke<number>('count_failed_pages', { projectId });
+}
+
+export function startBulkRecrawl(
+  projectId: string,
+  scope: 'failed' | 'selected',
+  pageIds?: string[] | null
+): Promise<RecrawlProgress> {
+  return invoke<RecrawlProgress>('start_bulk_recrawl', {
+    projectId,
+    scope,
+    pageIds: pageIds ?? null,
+  });
+}
+
+export function getRecrawlStatus(projectId: string): Promise<RecrawlProgress | null> {
+  return invoke<RecrawlProgress | null>('get_recrawl_status', { projectId });
+}
+
+export function stopRecrawl(projectId: string): Promise<void> {
+  return invoke<void>('stop_recrawl', { projectId });
 }
 
 export function getSemanticIssueCounts(projectId: string): Promise<IssueCount[]> {

@@ -198,17 +198,23 @@ pub async fn fetch_pagespeed(
                     .timeout(std::time::Duration::from_secs(90))
                     .send()
                     .await
-                    .map_err(|e| AppError::Pagespeed(format!("PageSpeed request failed: {e}")))?;
+                    .map_err(|e| {
+                        // Strip the request URL: it carries the API key.
+                        AppError::Pagespeed(format!(
+                            "PageSpeed request failed: {}",
+                            e.without_url()
+                        ))
+                    })?;
                 let status = resp.status().as_u16();
                 let retry_after_secs = resp
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok())
                     .and_then(|s| s.trim().parse::<u64>().ok());
-                let body = resp
-                    .text()
-                    .await
-                    .map_err(|e| AppError::Pagespeed(format!("PageSpeed read failed: {e}")))?;
+                let body = resp.text().await.map_err(|e| {
+                    // Strip the request URL: it carries the API key.
+                    AppError::Pagespeed(format!("PageSpeed read failed: {}", e.without_url()))
+                })?;
                 Ok(RawPagespeedResponse {
                     status,
                     retry_after_secs,
