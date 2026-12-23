@@ -153,17 +153,19 @@ pub fn run() {
             // (`#![cfg(not(any(target_os = "android", target_os = "ios")))]`)
             // y registrarlos aquí rompía el build de Android.
             base.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                // A second launch focuses the existing main window instead of
-                // opening a second instance (which would fight over the DB).
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.set_focus();
-                }
+                // A second launch restores and focuses the existing main window
+                // (even if it was hidden to the tray) instead of opening a
+                // second instance that would fight over the DB.
+                crate::features::app::tray::show_main_window(app);
             }))
             .plugin(tauri_plugin_window_state::Builder::default().build())
+            .on_window_event(|window, event| {
+                crate::features::app::tray::handle_window_event(window, event);
+            })
         }
     };
 
-    builder
+    let app = builder
         .setup(|app| {
             let app_data_dir = match app.path().app_data_dir() {
                 Ok(dir) => dir,
@@ -187,7 +189,28 @@ pub fn run() {
                 }
             };
 
+            // Read the close-to-tray preference before moving the state into
+            // Tauri's managed state; default is enabled on desktop.
+            let minimize_to_tray = {
+                let db = state.db.lock().map_err(|e| {
+                    Box::new(crate::error::AppError::Crawl(e.to_string()))
+                        as Box<dyn std::error::Error>
+                })?;
+                match crate::db::CrawlRepo::new(&db, None).get_setting("minimize_to_tray") {
+                    Ok(Some(value)) => value != "false",
+                    _ => true,
+                }
+            };
+            app.manage(crate::features::app::tray::TrayPreferences::new(
+                minimize_to_tray,
+            ));
+
             app.manage(Arc::new(RwLock::new(state)));
+
+            // System tray icon (desktop only): restores the main window or
+            // quits the app. Mobile keeps the normal OS lifecycle.
+            #[cfg(not(mobile))]
+            crate::features::app::tray::setup_tray(app)?;
 
             // Shared HTTP client (connection pool + DNS reused across commands
             // instead of building a fresh client per request). Redirects are
@@ -330,6 +353,15 @@ pub fn run() {
             crate::transfer::commands::open_share_sheet,
             crate::transfer::commands::bt_send,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        #[cfg(all(not(mobile), target_os = "macos"))]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            crate::features::app::tray::show_main_window(app_handle);
+        }
+        #[cfg(not(all(not(mobile), target_os = "macos")))]
+        let _ = (app_handle, event);
+    });
 }

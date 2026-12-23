@@ -15,25 +15,46 @@ use crate::db::repos::schedule::{compute_next_run, now_rfc3339_secs};
 
 const TICK_INTERVAL_SECS: u64 = 60;
 
+/// Payload of the `scheduled-job-ran` event. `catch_up` is true when the job
+/// was overdue and fired by the startup catch-up instead of a regular tick.
+pub fn scheduled_job_event(job_id: &str, project_id: &str, catch_up: bool) -> serde_json::Value {
+    serde_json::json!({
+        "job_id": job_id,
+        "project_id": project_id,
+        "catch_up": catch_up,
+    })
+}
+
 /// Background task that polls for due `scheduled_jobs` once a minute and
 /// launches their crawls. Runs for the lifetime of the app process.
 pub async fn run_scheduler(app: AppHandle, state: Arc<RwLock<AppState>>) {
     info!("Scheduler started (tick: {}s)", TICK_INTERVAL_SECS);
 
+    // Catch up on jobs that became due while the app was not running (or the
+    // machine was asleep). Runs once before the periodic ticks so a job missed
+    // overnight fires as soon as the app opens again.
+    if let Err(e) = run_due_jobs(&app, &state, true).await {
+        error!("Scheduler catch-up failed: {}", e);
+    }
+
     let mut tick = tokio::time::interval(Duration::from_secs(TICK_INTERVAL_SECS));
-    // The first tick fires immediately; skip it so a freshly created job is not
-    // evaluated before the app settles.
+    // The first tick fires immediately; skip it since the catch-up already ran
+    // and regular jobs are evaluated on subsequent ticks.
     tick.tick().await;
 
     loop {
         tick.tick().await;
-        if let Err(e) = run_due_jobs(&app, &state).await {
+        if let Err(e) = run_due_jobs(&app, &state, false).await {
             error!("Scheduler tick failed: {}", e);
         }
     }
 }
 
-async fn run_due_jobs(app: &AppHandle, state: &Arc<RwLock<AppState>>) -> Result<(), AppError> {
+async fn run_due_jobs(
+    app: &AppHandle,
+    state: &Arc<RwLock<AppState>>,
+    catch_up: bool,
+) -> Result<(), AppError> {
     let now = now_rfc3339_secs();
 
     let jobs = {
@@ -87,10 +108,7 @@ async fn run_due_jobs(app: &AppHandle, state: &Arc<RwLock<AppState>>) -> Result<
 
         let _ = app.emit(
             "scheduled-job-ran",
-            serde_json::json!({
-                "job_id": job.id,
-                "project_id": job.project_id,
-            }),
+            scheduled_job_event(&job.id, &job.project_id, catch_up),
         );
 
         if let Err(e) =
@@ -124,4 +142,22 @@ async fn advance_next_run(state: &Arc<RwLock<AppState>>, job: &crate::models::Sc
         Ok::<(), AppError>(())
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scheduled_job_event_marks_catch_up_only_when_requested() {
+        let tick = scheduled_job_event("job-1", "proj-1", false);
+        assert_eq!(tick["job_id"], "job-1");
+        assert_eq!(tick["project_id"], "proj-1");
+        assert_eq!(tick["catch_up"], false);
+
+        let catch_up = scheduled_job_event("job-2", "proj-2", true);
+        assert_eq!(catch_up["job_id"], "job-2");
+        assert_eq!(catch_up["project_id"], "proj-2");
+        assert_eq!(catch_up["catch_up"], true);
+    }
 }

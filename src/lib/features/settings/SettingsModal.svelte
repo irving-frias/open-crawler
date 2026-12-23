@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getSettings, saveSettings } from '#lib/api/settings.ts';
+  import { isMobile } from '#lib/api/crawl.ts';
   import { testAlertNotification } from '#lib/api/alerts.ts';
   import { cleanupOrphans } from '#lib/api/snapshots.ts';
   import { toast } from 'svelte-sonner';
@@ -35,6 +36,8 @@
   let checkSemantics = $state(true);
   let maxCrawlTime = $state('3600');
   let notificationsEnabled = $state(true);
+  let minimizeToTray = $state(true);
+  let mobileDevice = $state(false);
   let pagespeedKeySet = $state(false);
   let pagespeedApiKey = $state('');
   let pagespeedRemoveKey = $state(false);
@@ -99,7 +102,14 @@
   }
 
   $effect(() => {
-    if (open) loadSettings();
+    if (open) {
+      loadSettings();
+      isMobile()
+        .then((value) => (mobileDevice = value))
+        .catch(() => {
+          // Assume desktop when the platform probe is unavailable.
+        });
+    }
   });
 
   async function loadSettings() {
@@ -116,6 +126,8 @@
       if (settings.max_crawl_time) maxCrawlTime = settings.max_crawl_time;
       if (settings.notifications_enabled !== undefined)
         notificationsEnabled = settings.notifications_enabled === 'true';
+      if (settings.minimize_to_tray !== undefined)
+        minimizeToTray = settings.minimize_to_tray !== 'false';
       pagespeedKeySet = settings.pagespeed_api_key_set === 'true';
       pagespeedRemoveKey = false;
       if (settings.ai_enabled) aiEnabled = settings.ai_enabled === 'true';
@@ -151,6 +163,7 @@
         check_semantics: checkSemantics.toString(),
         max_crawl_time: maxCrawlTime,
         notifications_enabled: notificationsEnabled.toString(),
+        minimize_to_tray: minimizeToTray.toString(),
         ai_enabled: aiEnabled.toString(),
         ai_base_url: aiBaseUrl,
         ai_model: aiModel,
@@ -324,6 +337,15 @@
             {m['settings.notifications']()}
           </Label>
         </div>
+        {#if !mobileDevice}
+          <div class="flex items-center gap-2">
+            <Checkbox bind:checked={minimizeToTray} id="cfg-minimize-to-tray" />
+            <Label for="cfg-minimize-to-tray" class="cursor-pointer font-normal">
+              {m['settings.minimize_to_tray']()}
+            </Label>
+          </div>
+          <p class="text-xs text-muted-foreground">{m['settings.minimize_to_tray_hint']()}</p>
+        {/if}
       </div>
 
       <Separator />

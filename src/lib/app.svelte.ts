@@ -550,6 +550,17 @@ export function createAppShell(projectId: string | null = null, isLauncher = fal
             });
       })
     );
+
+    register(
+      listen<{ job_id: string; project_id: string; catch_up?: boolean }>(
+        'scheduled-job-ran',
+        (event) => {
+          if (event.payload.catch_up) {
+            toast.info(m['schedule.catch_up_toast']());
+          }
+        }
+      )
+    );
   }
 
   // ==================== PROJECTS ====================
