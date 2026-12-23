@@ -300,6 +300,10 @@ pub fn run() {
             crate::commands::set_snapshot_retention,
             // maintenance
             crate::commands::cleanup_orphans,
+            crate::commands::get_storage_usage,
+            crate::commands::clear_screenshots,
+            crate::commands::vacuum_database,
+            crate::commands::clear_caches,
             // pagespeed
             crate::commands::get_pagespeed_score,
             crate::commands::get_pagespeed_scores_bulk,

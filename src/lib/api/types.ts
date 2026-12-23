@@ -695,3 +695,21 @@ export interface RedirectSummary {
   loops: number;
   broken_targets: number;
 }
+
+export interface StorageUsage {
+  db_bytes: number;
+  wal_bytes: number;
+  html_spool_bytes: number;
+  screenshots_bytes: number;
+  screenshots_count: number;
+  pages: number;
+  snapshots: number;
+  pagespeed_cached: number;
+  crux_cached: number;
+}
+
+export interface CacheClearReport {
+  results_cache_entries: number;
+  pagespeed_entries: number;
+  crux_entries: number;
+}

@@ -3,8 +3,14 @@
   import { isMobile } from '#lib/api/crawl.ts';
   import { testAlertNotification } from '#lib/api/alerts.ts';
   import { cleanupOrphans } from '#lib/api/snapshots.ts';
+  import {
+    getStorageUsage,
+    clearScreenshots as clearScreenshotsApi,
+    clearCaches as clearCachesApi,
+    vacuumDatabase as vacuumDatabaseApi,
+  } from '#lib/api/maintenance.ts';
   import { toast } from 'svelte-sonner';
-  import type { SettingsMap } from '#lib/api/types.ts';
+  import type { SettingsMap, StorageUsage } from '#lib/api/types.ts';
   import { setLocale, getLocale, type Locale } from '#lib/paraglide/runtime.js';
   import { m } from '#lib/paraglide/messages.js';
   import { applyTheme as applyAppTheme, applyDensity as applyAppDensity } from '#lib/theme.js';
@@ -58,6 +64,10 @@
   let saving = $state(false);
   let cleaningOrphans = $state(false);
   let cleanupResult = $state<string | null>(null);
+  let storage = $state<StorageUsage | null>(null);
+  let loadingStorage = $state(false);
+  let storageAction = $state<'screenshots' | 'caches' | 'vacuum' | null>(null);
+  let storageSeq = 0;
   let agencyName = $state('');
   let agencyColor = $state('#2563eb');
   let agencyLogo = $state('');
@@ -77,6 +87,70 @@
       toast.error(String(e));
     } finally {
       cleaningOrphans = false;
+    }
+  }
+
+  function formatBytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    const exp = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    const value = bytes / Math.pow(1024, exp);
+    return `${value >= 10 || exp === 0 ? Math.round(value) : value.toFixed(1)} ${units[exp]}`;
+  }
+
+  async function loadStorageUsage() {
+    const seq = ++storageSeq;
+    loadingStorage = true;
+    try {
+      const usage = await getStorageUsage();
+      if (seq === storageSeq) storage = usage;
+    } catch (e) {
+      if (seq === storageSeq) toast.error(String(e));
+    } finally {
+      if (seq === storageSeq) loadingStorage = false;
+    }
+  }
+
+  async function removeScreenshots() {
+    if (storageAction) return;
+    storageAction = 'screenshots';
+    try {
+      const cleared = await clearScreenshotsApi();
+      toast.success(m['settings.storage_screenshots_cleared']({ count: cleared.toLocaleString() }));
+      await loadStorageUsage();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      storageAction = null;
+    }
+  }
+
+  async function runClearCaches() {
+    if (storageAction) return;
+    storageAction = 'caches';
+    try {
+      const report = await clearCachesApi();
+      const total = report.results_cache_entries + report.pagespeed_entries + report.crux_entries;
+      toast.success(m['settings.storage_caches_cleared']({ count: total.toLocaleString() }));
+      await loadStorageUsage();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      storageAction = null;
+    }
+  }
+
+  async function compactDatabase() {
+    if (storageAction) return;
+    storageAction = 'vacuum';
+    try {
+      const freed = await vacuumDatabaseApi();
+      toast.success(m['settings.storage_vacuum_done']({ size: formatBytes(freed) }));
+      await loadStorageUsage();
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      storageAction = null;
     }
   }
   let updaterStatus: UpdaterStatus = $state('idle');
@@ -104,6 +178,7 @@
   $effect(() => {
     if (open) {
       loadSettings();
+      loadStorageUsage();
       isMobile()
         .then((value) => (mobileDevice = value))
         .catch(() => {
@@ -666,6 +741,98 @@
       </div>
     </div>
 
+    <Separator />
+
+    <h3 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+      {m['settings.storage_title']()}
+    </h3>
+    <div class="flex flex-col gap-2">
+      <p class="text-sm text-muted-foreground">{m['settings.storage_hint']()}</p>
+      {#if storage}
+        <div class="storage-rows">
+          <div class="storage-row">
+            <span>{m['settings.storage_database']()}</span>
+            <span>{formatBytes(storage.db_bytes)}</span>
+          </div>
+          <div class="storage-row">
+            <span>{m['settings.storage_wal']()}</span>
+            <span>{formatBytes(storage.wal_bytes)}</span>
+          </div>
+          <div class="storage-row">
+            <span>{m['settings.storage_html_spool']()}</span>
+            <span>{formatBytes(storage.html_spool_bytes)}</span>
+          </div>
+          <div class="storage-row">
+            <span>
+              {m['settings.storage_screenshots']({
+                count: storage.screenshots_count.toLocaleString(),
+              })}
+            </span>
+            <span>{formatBytes(storage.screenshots_bytes)}</span>
+          </div>
+          <div class="storage-row">
+            <span>{m['settings.storage_pages']()}</span>
+            <span>{storage.pages.toLocaleString()}</span>
+          </div>
+          <div class="storage-row">
+            <span>{m['settings.storage_snapshots']()}</span>
+            <span>{storage.snapshots.toLocaleString()}</span>
+          </div>
+          <div class="storage-row">
+            <span>{m['settings.storage_cached']()}</span>
+            <span>
+              {m['settings.storage_cached_value']({
+                pagespeed: storage.pagespeed_cached.toLocaleString(),
+                crux: storage.crux_cached.toLocaleString(),
+              })}
+            </span>
+          </div>
+        </div>
+      {:else}
+        <p class="text-sm text-muted-foreground">{m['settings.storage_loading']()}</p>
+      {/if}
+      <div class="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={loadStorageUsage}
+          disabled={loadingStorage || storageAction !== null}
+        >
+          {m['settings.storage_refresh']()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={removeScreenshots}
+          disabled={storageAction !== null || !storage || storage.screenshots_count === 0}
+        >
+          {storageAction === 'screenshots'
+            ? m['settings.storage_busy']()
+            : m['settings.storage_clear_screenshots']()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={runClearCaches}
+          disabled={storageAction !== null}
+        >
+          {storageAction === 'caches'
+            ? m['settings.storage_busy']()
+            : m['settings.storage_clear_caches']()}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={compactDatabase}
+          disabled={storageAction !== null}
+        >
+          {storageAction === 'vacuum'
+            ? m['settings.storage_busy']()
+            : m['settings.storage_vacuum']()}
+        </Button>
+      </div>
+    </div>
+
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (open = false)}>{m['settings.cancel']()}</Button>
       <Button onclick={save} disabled={saving}>
@@ -676,6 +843,30 @@
 </Dialog.Root>
 
 <style>
+  .storage-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-hover);
+    font-size: 0.85rem;
+  }
+
+  .storage-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .storage-row span:last-child {
+    color: var(--text);
+    text-align: right;
+  }
+
   @media (max-width: 767px) {
     :global(.settings-dialog input:not([type='checkbox']):not([type='radio']):not([type='color'])) {
       min-height: 44px;

@@ -2,6 +2,7 @@ pub mod alerts;
 pub mod crawl_config;
 pub mod crawl_result;
 pub mod link_analysis;
+pub mod maintenance;
 pub mod project;
 pub mod redirects;
 pub mod schedule;
@@ -22,6 +23,7 @@ pub use link_analysis::{
     AnchorAgg, AnchorQuality, BrokenInternalLink, DepthBucket, DomainAgg, InternalLinking,
     LinkAnalysis, OrphanPage, RankedUrl,
 };
+pub use maintenance::{CacheClearReport, StorageUsage};
 pub use project::{CreateProjectRequest, Project, RenameProjectRequest};
 pub use redirects::{RedirectChain, RedirectHopRow, RedirectSummary};
 pub use schedule::{CreateScheduledJobRequest, ScheduledJob, UpdateScheduledJobRequest};
